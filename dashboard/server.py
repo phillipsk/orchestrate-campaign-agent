@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "/": (ROOT / "dashboard/index.html", "text/html; charset=utf-8"),
+    "/scored.json": (ROOT / "runs/scored.json", "application/json; charset=utf-8"),
     "/sample.json": (ROOT / "runs/sample.json", "application/json; charset=utf-8"),
 }
 

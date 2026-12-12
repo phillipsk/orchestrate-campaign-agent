@@ -89,6 +89,28 @@ def evaluate(request, evidence, plan):
         and len(comparison["arm_results"]) >= 2
         for comparison in plan["comparisons_json"] if comparison["status"] == "analyzed"
     )
+    checks["creative_evidence"] = all(
+        any(
+            row["ad_id"] == recommendation["ad_variant_id"]
+            and (
+                recommendation["reference"] == row["ad_copy"]
+                or (
+                    row["media_path"] in evidence.get("media", {})
+                    and recommendation["reference"].startswith(row["media_path"])
+                )
+            )
+            for row in deliveries
+        )
+        for recommendation in plan["creative_recommendations_json"]
+    )
+    checks["proposed_test_budget"] = all(
+        money(test["available_for_test_usd"]) == remaining
+        and (
+            "estimated_cost_usd" not in test
+            or test["fits_budget"] == (money(test["estimated_cost_usd"]) <= remaining)
+        )
+        for test in plan["comparisons_json"] if test["status"] == "proposed"
+    )
     return checks
 
 

@@ -1,17 +1,22 @@
 # Campaign allocation agent
 
-Work in progress for HackerRank Orchestrate. The sample baseline retrieves campaign briefs, delivery evidence, report snapshots, and comparison records at the request cutoff. It allocates against eligible placements for cost-per-outcome requests with a confirmed passing secondary metric and leaves the remaining budget unallocated. The evaluator checks eligibility, budget reconciliation, report dates, confirmed outcomes, secondary limits, spending caps, and reported comparison membership. Completed comparisons report evidence by arm when the deliveries can be pooled.
+The agent retrieves campaign briefs, delivery evidence, dated report snapshots, and A/B test records from the official starter dataset. It checks eligible scopes, ad and scope caps, and secondary limits before recommending rollout. Local Apple Vision extracts visible text and classification labels from creative images and sampled video frames.
 
-## Run the sample pilot
+## Reproduce the scored run
 
-Use Python 3.10 or later. Point `--dataset` at the official starter checkout's dataset directory or link it as `dataset` at the project root.
+Requirements for the submitted configuration are Python 3.10+, macOS with Swift and Apple Vision, and FFmpeg. No Python packages or API credentials are required. Get the official starter dataset separately, then run from the solution directory:
 
 ```sh
-python3 code/main.py --dataset ../hackerrank-orchestrate-december26/dataset --limit 37
-python3 code/evaluation/main.py runs/sample.json
-python3 dashboard/server.py
+python3 code/main.py --dataset /path/to/official/dataset --scored --vision
+python3 code/evaluation/main.py runs/scored.json
 ```
 
-Open [the dashboard](http://127.0.0.1:8765). It shows one sample at a time and reads the latest local run on reload. Sample runs make zero model calls.
+The run writes `runs/output.csv`, `runs/scored.json`, and the evaluator verdicts, usage report, and machine-readable traces under `runs/evaluation/`. Run without `--vision` to use the portable copy-only configuration. Use `--limit 37` in place of `--scored` to smoke-test the worked sample requests. Native Vision results may vary by OS version.
 
-The pilot leaves proposed test design, multimodal creative evidence, additional objective types, evaluation of creative reasoning, and scored submission generation for subsequent implementation.
+In the working checkout, run `python3 dashboard/server.py` and open the [local dashboard](http://127.0.0.1:8765). Choose the scored or sample run.
+
+## Review the decisions
+
+The evaluator independently checks dates, eligibility, outcomes, secondary limits, spending, comparison membership, creative references, and test budget arithmetic. A passing verdict covers those structural checks. Individual business judgments still need review.
+
+The planner ranks placements using historical efficiency and caps. Its creative recommendations use OCR and image labels from sampled frames, and its structured test templates use explicit prices and timing where recognized. Inspect creative interpretation, requests with signed or bespoke terms, market-specific test designs, and extrapolation from sparse historical evidence. Some of those requests require manual review of the agent's reasoning before submission. The generated CSV is reproduced through the agent entry point.
