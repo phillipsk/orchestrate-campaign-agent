@@ -8,7 +8,7 @@ Neither filenames nor ad identifiers establish a visual match.
 from collections import defaultdict
 import re
 
-from scenes import NEUTRAL, scene_query, scene_score
+from scenes import NEUTRAL, actor_query, scene_query, scene_score
 
 
 def media_files(row):
@@ -121,6 +121,12 @@ def _copy_matches(directive, copy):
     available = words(copy)
     if not copy or available & negative:
         return False
+    # A separately named component is mandatory, even if the main wording
+    # already passes the general overlap threshold.
+    combined = re.fullmatch(r"(.+?) wording with (.+)", directive, re.I)
+    if combined:
+        return all(any(words(phrase) <= words(line) for line in copy.splitlines())
+                   for phrase in combined.groups())
     # Require all words of a name or product and any model number. A hyphenated
     # first-step instruction may be expressed in several words in the copy.
     title = re.match(r"(?:[A-Z][\w]+(?:,? |$)){2,}(?:\d+)?", directive)
@@ -141,6 +147,20 @@ def _copy_matches(directive, copy):
     return len(key & available) >= min(len(key), max(3, (2 * len(key) + 2) // 3))
 
 
+def _actor_context(path, frame, actor, frames):
+    """Look for the named actor in the preceding second of the same served cut."""
+    if frame["seconds"] is None or not frame.get("faces") or "people" not in frame["labels"]:
+        return None
+    for name, previous in reversed(frames):
+        if name != path or previous["seconds"] is None or not 0 < frame["seconds"] - previous["seconds"] <= 1:
+            continue
+        score = scene_score(path, previous, actor)
+        if (previous.get("faces") and "people" in previous["labels"] and score is not None
+                and score - previous["scene"]["scores"][NEUTRAL] >= 4):
+            return previous
+    return None
+
+
 def _scene_frame(directive, query, frames):
     """Require a strong direct match, or corroboration by a second sensor.
 
@@ -148,6 +168,7 @@ def _scene_frame(directive, query, frames):
     A large margin over generic ad imagery alone is never sufficient.
     """
     matches = []
+    actor = actor_query(query)
     caption = re.search(r"with the ([\w-]+) caption", directive, re.I)
     for path, frame in frames:
         score = scene_score(path, frame, query)
@@ -162,6 +183,8 @@ def _scene_frame(directive, query, frames):
         if "profile" in query and "people" not in labels:
             continue
         if "holding" in query and not faces:
+            continue
+        if actor and (score < 0 or not _actor_context(path, frame, actor, frames)):
             continue
         if "shared" in query and faces < 2:
             continue
@@ -240,6 +263,13 @@ def _screen_match(directive, frame):
     return len(positive & observed) >= 2
 
 
+def _gallery_detail(frames):
+    """A color patch alone cannot establish that someone is holding the device."""
+    return next(((path, f) for path, f in frames[1:]
+                 if {"people", "consumer_electronics"} <= set(f["labels"])
+                 and f["colors"].get("dark red", 0) >= .1), None)
+
+
 def _witness(row, directive, frames, compare_copy):
     """Return the supporting frame(s), or no match. Never compare candidate scores."""
     lower = directive.casefold()
@@ -259,8 +289,11 @@ def _witness(row, directive, frames, compare_copy):
         cards = media_files(row)
         if len(frames) != len(cards) or any(name != card for (name, _), card in zip(frames, cards)):
             return []
-        if not any(f["faces"] and f["colors"].get("dark red", 0) >= .1 for _, f in frames[1:]):
+        cover = frames[0][1]
+        hues = [k for k, v in cover["colors"].items() if k not in ("dark", "light") and v >= .05]
+        if not _screen_match(directive, cover) or len(hues) < 2 or not _gallery_detail(frames):
             return []
+        return frames[:1]
     if "headline" in lower and "caption" in lower:
         caption = re.search(r"([\w-]+) caption", lower)
         if caption and not words(caption[1]) <= words(copy):
@@ -291,10 +324,14 @@ def _format_mismatch(row, directive, frames):
         if cta.lower() in lower and (row["cta"] or "").lower() != cta.lower():
             return f"The destination requires {cta}."
     if "body copy" in lower:
-        telugu = bool(re.search(r"[\u0c00-\u0c7f]", copy))
-        if "telugu body copy" in lower and not telugu:
-            return "The approved language must appear in the body copy."
-        if "english body copy" in lower and (telugu or not re.search("[a-zA-Z]", copy)):
+        # A localized introductory question or button cannot establish the
+        # script of the offer. This is a script check, not a translation.
+        offer = copy.split("?", 1)[-1]
+        telugu = re.findall(r"[\u0c00-\u0c7f]+", offer)
+        latin = re.findall(r"[a-zA-Z]+", offer)
+        if "telugu body copy" in lower and (len(telugu) < 2 or len(latin) >= len(telugu)):
+            return "The offer explanation needs Telugu body copy."
+        if "english body copy" in lower and (telugu or len(latin) < 2):
             return "English body copy required."
     duration = re.search(r"maximum (\d+(?:\.\d+)?)[ -]second", lower)
     if duration:
@@ -310,11 +347,17 @@ def _format_mismatch(row, directive, frames):
     return ""
 
 
-def _describe(frame, positive):
+def _describe(frame, positive, *, extra_content=False):
     text = frame["text"]
     # Show the lines most closely tied to the request, in their reading order.
     def priority(i):
         line = text[i]
+        if extra_content:
+            # In the tail of an overlong cut, surface the recurring UI
+            # terms and any displayed choices over incidental slogans.
+            if re.search(r"\d+:\d+", line):
+                return 3
+            return sum(bool(words(line) & words(other)) for other in text if other != line)
         if "price" in positive and re.search(r"[$£€₹]|\bmo(?:nth(?:ly)?)?\b|\d+ lines?\b", line, re.I):
             return 2
         if "weekly" in positive and re.search(r"\b(?:mon|tue|wed|thu|fri|sat|sun) \d+\b", line, re.I):
@@ -345,6 +388,25 @@ def _describe(frame, positive):
     if colors:
         detail.append("central color coverage " + ", ".join(f"{k} {v:.0%}" for k, v in colors))
     return ". ".join(detail)
+
+
+def _contrast(row, directive, negative, frames):
+    """Illustrate a blocked arm after deciding clearance. Never authorize it here."""
+    duration = re.search(r"maximum (\d+(?:\.\d+)?)[ -]second", directive, re.I)
+    if duration and window(row):
+        end = window(row)[0] + float(duration[1])
+        extra = [(path, f) for path, f in frames if f["seconds"] is not None and f["seconds"] >= end]
+        if extra:
+            return max(extra, key=lambda pair: len(pair[1]["text"])), "Outside the permitted duration"
+    # The asset may have a second recorded scene description matching an
+    # explicit exclusion, e.g. a shared table instead of a solo shot.
+    queries = {q for _, f in frames for q in f.get("scene", {}).get("scores", {})
+               if q != NEUTRAL and words(q) & negative}
+    for query in sorted(queries):
+        matched = _scene_frame(query, query, frames)
+        if matched:
+            return matched, f"Contrasting scene matched by the model “{query.rstrip('.')}”"
+    return None, ""
 
 
 def _best_frame(frames, positive, negative):
@@ -400,7 +462,8 @@ def _observe(row, directive, question, inspected, compare_copy):
         if frames:
             matches = _witness(row, directive, frames, compare_copy) if directive and not mismatch else frames
             verified = bool(matches)
-            name, frame, weight = _best_frame(matches or frames, positive, negative)
+            contrast, note = _contrast(row, directive, negative, frames) if mismatch or not verified else (None, "")
+            name, frame, weight = _best_frame([contrast] if contrast else matches or frames, positive, negative)
             score += weight
             reference = name
             if frame["seconds"] is not None:
@@ -409,10 +472,22 @@ def _observe(row, directive, question, inspected, compare_copy):
                 bounds = window(row)
                 if bounds:
                     reference += f" (served {timestamp(bounds[0])}–{timestamp(bounds[1])})"
-            reference += ". " + _describe(frame, positive)
+            gallery = verified and not mismatch and "gallery" in directive.lower()
+            if gallery:
+                title = next((line for line in frame["text"] if words(line) & positive), "")
+                hues = [k for k, v in sorted(frame["colors"].items()) if k not in ("dark", "light") and v >= .05]
+                reference += f". Cover “{title}”, colors include " + ", ".join(hues)
+            else:
+                reference += ". " + _describe(frame, positive, extra_content=bool(contrast and mismatch))
+                if note:
+                    reference += ". " + note
             query = scene_query(directive, row["brand"]) if directive else ""
             if query and verified and not mismatch:
                 reference += f". The scene model matched “{query.rstrip('.')}”"
+                actor = actor_query(query)
+                if actor:
+                    context = _actor_context(name, frame, actor, frames)
+                    reference += f". Actor context “{actor.rstrip('.')}” at {timestamp(context['seconds'])}"
             if verified and not mismatch and re.search(r"\b(?:choice|selector)\b", directive, re.I):
                 selector = next((f for _, f in matches if re.search(r"\b\d{1,2}:\d{2}", " ".join(f["text"]))), None)
                 if selector and selector["seconds"] is not None:
@@ -421,12 +496,10 @@ def _observe(row, directive, question, inspected, compare_copy):
             if len(media_files(row)) > 1:
                 cards = media_files(row)
                 reference += f". Card {cards.index(name) + 1} of {len(cards)}"
-                if "gallery" in directive.lower() and len(frames) > 1:
-                    photos = [(path, f) for path, f in frames if path != cards[0]]
-                    detail, closeup = max(photos, key=lambda pair: pair[1].get("colors", {}).get("dark red", 0)
-                                          if pair[1].get("faces") else 0)
-                    reference += f". Keep cover {cards[0]} and card {cards.index(detail)+1} ({detail}), "
-                    reference += _describe(closeup, positive)
+                if gallery:
+                    detail, closeup = _gallery_detail(frames)
+                    reference += f". Keep card {cards.index(detail)+1} ({detail}), "
+                    reference += f"people and device tags, dark red {closeup['colors']['dark red']:.0%}"
 
             if compare_copy or "caption" in directive.lower():
                 reference += f". Caption “{copy}”"

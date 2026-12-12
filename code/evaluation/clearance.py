@@ -5,7 +5,7 @@ import re
 
 from evaluation.sources import latest_limits
 from placement import _observe, requirements, served_frames, timestamp
-from scenes import NEUTRAL, scene_query, scene_score
+from scenes import NEUTRAL, actor_query, scene_query, scene_score
 
 
 def _scene_supported(row, directive, item, media):
@@ -29,6 +29,24 @@ def _scene_supported(row, directive, item, media):
             return False
         if score < 0 and not frame.get("faces"):
             return False
+        actor = actor_query(query)
+        if actor:
+            if stamp is None or not frame.get("faces") or "people" not in frame["labels"] or score < 0:
+                return False
+            # Resolve the exact second citation independently of the
+            # planner's frame selection. Do not accept a different cut.
+            for name, context in served_frames(row, media):
+                earlier = context["seconds"]
+                if name != path or earlier is None or not stamp - 1 <= earlier < stamp:
+                    continue
+                if f"“{actor.rstrip('.')}” at {timestamp(earlier)}" not in item["reference"]:
+                    continue
+                value = scene_score(name, context, actor)
+                if (value is not None and math.isfinite(value) and context.get("faces")
+                        and "people" in context["labels"] and value - context["scene"]["scores"][NEUTRAL] >= 4):
+                    break
+            else:
+                return False
         if "caption" in query:
             words = re.findall(r"\b(\w+) caption\b", query)
             if not words or not all(word in " ".join(frame["text"]).casefold() for word in words):

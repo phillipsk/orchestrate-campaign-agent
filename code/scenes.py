@@ -24,13 +24,15 @@ def scene_query(directive, brand):
             continue
         subject = re.split(r"(?:^|\b)(?:requires|needs|shows?|must see|window with|must introduce) ", clause)[-1]
         wearing = re.search(r"position of (?:the |a )?(.+?) visible", subject)
-        held = re.search(r"the (\w+) with .+ holding it", subject)
+        held = re.search(r"the (\w+) with (?:the |a )?(.+?) (?:visibly )?holding it", subject)
         alone = re.search(r"solo (.+?) sequence", subject)
         if wearing and "side" in subject:
             subject = f"a side profile of a person wearing a {wearing[1]}"
         elif held:
             product = re.sub(r"['’]", "", brand.casefold())
-            subject = f"a person holding a {product} {held[1]}"
+            # The person and setting are part of the proof. A product-only
+            # close-up can score very highly against a generic holding prompt.
+            subject = f"a {held[2]} holding a {product} {held[1]}"
         elif alone:
             subject = "one person alone at a " + alone[1].replace("-", " ")
         elif not re.search(
@@ -41,6 +43,12 @@ def scene_query(directive, brand):
         subject = re.split(r" visibly on screen| with the .+ out of frame", subject)[0]
         return f"a photo of {subject.strip()}."
     return ""
+
+
+def actor_query(query):
+    """Check the actor separately so the product cannot dominate both scores."""
+    actor = re.match(r"a photo of a (.+?) holding a ", query)
+    return f"a photo of a {actor[1]}." if actor else ""
 
 
 def observation_id(name, frame):
@@ -70,8 +78,11 @@ def observe_scenes(results, frames, pairs):
             rule = directives.get((row["scope_id"], row["ad_id"]), generic)
             query = scene_query(rule, row["brand"])
             if query:
+                actor = actor_query(query)
                 for path, frame in served_frames(row, results):
                     jobs[path, frame["seconds"]].add(query)
+                    if actor:
+                        jobs[path, frame["seconds"]].add(actor)
     if not jobs:
         return
 

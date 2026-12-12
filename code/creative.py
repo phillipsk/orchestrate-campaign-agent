@@ -25,6 +25,10 @@ def frames_for_delivery(row):
             stamps.add((start + end) // 2)
             if start == first:
                 stamps.add(start + min((end - start) // 4, 250))
+            # Capture the transition after the opening second on the
+            # delivery's own timeline, even if no other cut uses the master.
+            if start <= first + 1000 < end:
+                stamps.add(first + 1000)
     return stamps
 
 
