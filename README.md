@@ -1,44 +1,63 @@
 # Are the campaigns working?
 
-**Where should the next dollar go?** This agent turns a marketing request into a booking recommendation. It identifies the ad and placement, recommends an amount, and explains what would justify spending any remaining balance. The client’s qualifying result drives the decision. Clicks and video engagement can suggest what to test next.
+**Where should the next dollar go?** A campaign agent for HackerRank Orchestrate’s December 2026 challenge. It reads the brief, performance records and actual creative, then recommends which ad to book, where to run it and how much to spend. Every plan shows the money left and the evidence that could change the decision.
 
-The December campaign archive contains **500 independent decisions across 30 clients**. Each has its own decision date, objective, protected metric and remaining budget. Two rows for the same client can describe different choices about the same inventory. Adding their budgets would overstate actual spend.
+The verified run covers **500 decisions across 30 clients**. It books the full budget in **351** cases, holds part in **145** and holds all of it in **4**. Each request has its own cutoff, objective, protected metric and balance. Requests can describe alternative choices about the same inventory, so the counts describe decisions and the budgets reconcile per request.
+
+[See the Starbucks decision](#one-decision-in-30-seconds) · [Replay the CSV](#reproduce-the-csv) · [Open the dashboard](#explore-the-dashboard) · [Check the results](#what-the-latest-run-did) · [See inference costs](#inference-cost)
 
 ## One decision in 30 seconds
 
-Starbucks has $120 left. Two standalone bookings project 20 fulfilled orders. Seattle projects three uninstalls from 20 installs, Boston one from 20. Together that is 4/40, exactly 10%.
+Starbucks has **$120 left**. Two standalone bookings project **20 fulfilled orders** and **10% combined seven-day uninstalls**. Seattle projects 3 uninstalls from 20 installs and Boston projects 1 from 20. One extra client limit changes the booking.
 
-| What the client requires | Seattle | Boston | Unallocated | Projected orders | Why |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Case 293 · at most 10% overall | $60 | $60 | $0 | 20 | The combined standalone plan passes. |
-| Case 442 · also at most 12% in each market | $42 | $58 | **$20** | 17 | Seattle alone would reach 15%. The fixed bundle passes at 1/12 and 1/18. |
+| Client limit | Seattle | Boston | Unallocated | Projected orders |
+| --- | ---: | ---: | ---: | ---: |
+| Case 293 · ≤10% overall | $60 | $60 | $0 | 20 |
+| Case 442 · ≤10% overall and ≤12% in each market | $42 | $58 | **$20** | 17 |
 
-In 442 the buyer cannot prorate the menu. The $20 stays available until the client changes the options. A future test would be priced against that balance separately.
+Seattle’s standalone rate of **15%** rules out that plan in case 442. The fixed bundle clears both limits with 1/12 in Seattle and 1/18 in Boston, or 2/30 combined. Spending more on rollout requires a revised menu. Any future test is priced separately against the $20 balance.
 
 ## How evidence becomes a recommendation
 
 ```mermaid
 flowchart TD
-    A["One request · brief · decision date"] --> B["Read eligible records and signed terms"]
-    B --> C["Measure qualified outcomes, costs and limits"]
-    B --> D["Inspect the actual copy, image or served video"]
-    C --> E["Check eligibility and choose a booking"]
-    D --> E
-    E --> F["Funded placements + unallocated balance"]
-    B --> G["Reconstruct completed A/B comparisons"]
-    G --> H["Explain the evidence and design any next test"]
-    F --> H
-    P["Peer creative and comparable engagement"] -.-> H
-    H --> I["Audit source records, claims and dollars"]
-    I --> J["CSV plan · trace · verdict · usage report"]
+    accTitle: Campaign decision workflow
+    accDescr: Dated records and creative feed the booking and comparison checks. The remaining budget informs future test pricing. The booking and test findings are audited against source records.
+    R["Request, brief and cutoff"] --> E["Eligible records and current terms"]
+    E --> M["Qualifying outcomes, costs and limits"]
+    E --> C["Actual copy, image or served video"]
+    M --> B["Book eligible placements and reconcile the balance"]
+    C --> B
+    E --> T["Reconstruct completed comparisons"]
+    C --> T
+    T --> N["Explain findings and design any next test"]
+    B -->|Remaining budget| N
+    B --> A["Audit against source records"]
+    N --> A
+    A --> O["CSV, traces, verdicts and usage"]
 ```
 
-- **Retrieve.** [Evidence](code/evidence.py) joins the request and brief to eight SQLite sources. It uses delivery IDs to link results, checks publication and effective dates, and keeps peer deliveries out of the booking candidates. Pending counts stay distinct from settled zeroes.
-- **Measure and book.** [Metrics](code/metrics.py) sums counts and dollars before division. [Bookings](code/bookings.py) ranks divisible placements by qualifying outcomes or net contribution per dollar within caps. It compares indivisible reservations and fixed combinations at their quoted prices. This assumes constant returns within the available capacity.
-- **Check what can run.** [Placement](code/placement.py) checks each restricted asset against its own approval. Apple Vision reads text, objects and faces. [SigLIP](code/scenes.py) compares selected frames with spatial descriptions derived from signed instructions. Missing evidence for a required cue blocks the placement. An apparent address conflict outside an explicit production rule triggers a request for confirmation before release.
-- **Interpret results.** [Comparisons](code/comparisons.py) reconstructs both arms. It pools compatible disjoint deliveries, separates possible overlap and limits attribution when several features changed together. A historical leader can still fail the current approval.
-- **Plan the next test.** [Creative review](code/creative.py) cites an actual cue. [Design](code/design.py) sets one change, fixed conditions, randomization and the result that would justify switching. [Qwen3](code/specialists.py) can extract an approved phrase, draft a hypothesis, critique it or propose a headline. The drafting and review prompts share a model. Neither controls spend. [Pricing](code/trials.py) checks both arms, fees, capacity and reporting lag.
-- **Verify.** The [evaluator](code/evaluation/main.py) rereads original records, recalculates metrics, checks budget and eligibility, and compares the client-facing claims with the evidence. Creative clearance is rebuilt from recorded observations using shared rules. Replay cannot establish that a model saw the right thing. See [measurement methods and limitations](code/methods.md).
+<details>
+<summary>Follow a request through the implementation</summary>
+
+- **Retrieve.** Join the request and brief to eight SQLite sources. Use delivery IDs to link results, check publication and effective dates, and keep peer deliveries out of the booking candidates. Pending counts stay distinct from settled zeroes. [Evidence retrieval](code/evidence.py)
+- **Measure and book.** Sum counts and dollars before division. Rank divisible placements by qualifying outcomes or net contribution per dollar within caps. Compare indivisible reservations and fixed combinations at their quoted prices. This assumes constant returns within the available capacity. [Metrics](code/metrics.py) · [Bookings](code/bookings.py)
+- **Check what can run.** Check each restricted asset against its own approval. Apple Vision reads text, objects and faces. SigLIP compares selected frames with spatial descriptions derived from signed instructions. Missing evidence for a required cue blocks the placement. An apparent address conflict outside an explicit production rule triggers a request for confirmation before release. [Placement](code/placement.py) · [Scene matching](code/scenes.py)
+- **Interpret results.** Reconstruct both arms, pool compatible disjoint deliveries, separate possible overlap and limit attribution when several features changed together. A historical leader can still fail the current approval. [Comparisons](code/comparisons.py)
+- **Plan the next test.** Cite an actual creative cue. Define one change, fixed conditions, randomization and the result that would justify switching. Qwen3 can extract a phrase, draft a hypothesis, critique it or propose a headline. Pricing checks both arms, fees, capacity and reporting lag. [Creative review](code/creative.py) · [Design](code/design.py) · [Drafting](code/specialists.py) · [Pricing](code/trials.py)
+- **Verify.** The evaluator rereads original records, recalculates metrics, checks budget and eligibility, and compares client-facing claims with the evidence. Shared rules rebuild creative clearance from recorded observations. [Evaluator](code/evaluation/main.py) · [Measurement methods and limitations](code/methods.md)
+
+</details>
+
+### Why this design
+
+| Design choice | Evidence and judgment |
+| --- | --- |
+| Explicit booking rules with bounded language assistance | With visual observations fixed, an earlier replay without language roles changed wording in 76 plans and left every allocation intact. Code owns all spending decisions. Perception can affect eligibility. |
+| Cap-aware ranking for divisible spend and exact menu checks for fixed prices | A separate solver matched all 478 divisible choices given the same eligible inventory and linear returns. A crossed-cap control shows when the ranking can fail. A general constrained solver would be warranted if those overlaps appear in the inputs. |
+| Screen drafts before same-model critique | A blind read of five distinct drafts favored omission three times, inclusion once and tied once. The freeze kept critique selective. A second model would add calls and replay inputs. Its effect on draft quality remains unmeasured. |
+
+A review of six prior implementations across five editions shaped two checks. Trace actual tool calls and test what changes when a role is disabled. Verify a recommendation’s supporting facts independently of its booking verdict, including when a wrong count is repeated in its citation. December’s own brief, records and output contract govern the decisions.
 
 ## What the latest run did
 
@@ -49,7 +68,10 @@ flowchart TD
 | Increase confirmed outcomes | 15 | 15 | 0 | 30 |
 | **All requests** | **351** | **145** | **4** | **500** |
 
-Of the 145 partial bookings, 125 hit a placement, scope or capacity ceiling, nine hit a shared cap, ten used a whole block and one used a fixed bundle. The four full holds illustrate different constraints.
+<details>
+<summary>See why the agent held money and what could change the decisions</summary>
+
+Of the 145 partial bookings, 125 hit a placement, scope or capacity ceiling, nine hit a shared cap, ten used a whole block and one used a fixed bundle.
 
 | Case | Held | What would change the plan |
 | --- | ---: | --- |
@@ -58,13 +80,31 @@ Of the 145 partial bookings, 125 hit a placement, scope or capacity ceiling, nin
 | 513 · CHAGEE | $135 | Bring the approved creative’s cancellation rate down to 8% or clear a different qualifying asset. |
 | 639 · Amul | $150 | Secure approved artwork that resolves the conflicting store address. The full image is locked. |
 
+</details>
+
 **96 completed comparisons** and **121 proposed tests** cover different questions. In case 71, two playback windows produced 69 and 51 qualifying outcomes at equal spend. The estimated efficiency ratio was 1.35, with an approximate 95% interval of 0.94 to 1.94. Equal efficiency remains plausible. The current placement requires the training footage, so the booking follows the approval.
 
 Of 20 priced tests, 12 fit the remaining balance. Six include signed schedules and three clear budget, inventory and timing together. In case 426 the $46 quote exactly fits the $46 balance, but the claims report arrives a day late. The balance remains $46.
 
 **Measure what the client actually asked.** CHAGEE credits orders for either featured drink. The creative question in cases 122 and 446 concerns oolong specifically. A campaign could improve from ten to twelve orders while oolong falls from eight to six. The proposed test keeps the campaign rule for switching ads and records fulfilled orders containing oolong separately in each arm. Without that split, the product question remains open.
 
-**Local validation** passed all 37 worked examples and 500 scored requests on the implemented checks. A second solver found no better eligible allocation for the 478 divisible requests. The evaluator separately checked the 22 discrete decisions. All 8,963 deliberate corruptions across 61 categories were rejected. These include 91 cases where the same incorrect counts appeared in both a conclusion and its citation. These figures measure internal consistency and regression coverage. They cannot establish an official score or future campaign lift.
+**Local validation** passed 37 worked examples, 500 scored requests and 69 focused tests. The independent budget check reconciled all 500 ledgers and the evaluator checked all 22 fixed-price or discrete decisions. The evaluator rejected 8,963 deliberately altered copies across 61 categories, including 91 with coordinated count changes in both the finding and citation. The freeze corrected wording or evidence in 30 plans and reproduced every placement, dollar amount, balance and decision metric.
+
+Replay checks that the original data and recorded observations reproduce the same decisions. Planner and evaluator share some parsing and clearance rules, so a shared error can pass both. OCR, frame selection and scene matching can miss or misread a cue. The checks cover local behavior on these inputs. Official scoring and future campaign lift require separate evidence.
+
+### Inference cost
+
+| Full scored run | Prior | Verified |
+| --- | ---: | ---: |
+| Measured text tokens | 51,317 | **40,467** |
+| Text tokens per request | 102.63 | **80.93** |
+| Qwen calls | 201 | 163 |
+| Creative review calls, included above | 87 | 50 |
+| SigLIP batches | 11 | 11 |
+| Distinct visual inputs | 305 | 317 |
+| Metered inference charges | $0 | $0 |
+
+Measured text usage fell **21.1%** across the same 500 requests, saving **10,850 tokens**. The design screens unsupported drafts before model review. Of 121 proposed tests, 72 drafts reached review including reuse, and 66 retained a hypothesis. The verified run reused 56 language responses and logged 37,521 measured input tokens and 2,946 output tokens, including SigLIP text queries. Vision made three requests per input, or 951 total, and exposes no token count. Metered charges average $0 per request. Hardware, electricity and development conversations are outside that total.
 
 ## Reproduce the CSV
 
@@ -74,11 +114,17 @@ Use Python 3.12. Make the official inputs available at `dataset/` or pass an alt
 python3 code/main.py --scored --dataset dataset --replay evaluation/scored_traces.jsonl --run-dir reproduction
 ```
 
-The result is `reproduction/output.csv`. Replay uses only the recorded visual observations and model responses. It rereads the source data and rebuilds the plans, checks and CSV. A changed language prompt without a matching response stops replay. The private checkout keeps generated files out of Git. There, use `runs/evaluation/scored_traces.jsonl` after a live run.
+The result is `reproduction/output.csv`. Replay rereads the source data, uses the recorded visual observations and model responses, and rebuilds the plans, checks and CSV without model calls. The extracted archive reproduced the verified CSV byte for byte in forward and reverse trace order. Replay stops when a changed prompt lacks a recorded response or when observations for a repeated prompt or frame conflict. In the checkout, use `runs/evaluation/scored_traces.jsonl` after a live run.
+
+### Explore the dashboard
+
+From the extracted archive with the original inputs available at `dataset/`, optionally run `python3 dashboard/server.py`. The server binds to loopback and reads the archived scored traces automatically. Open the decision, creative, experiments, evidence and checks in a browser. [Local dashboard](http://127.0.0.1:8765/) · [Starbucks case 442 decision](http://127.0.0.1:8765/?case=case_442&view=decision)
+
+Use the filters beside the budget bar to compare the three booking groups. Select **fully held** to inspect every decision that commits $0. The guided cases pair the 293/442 market rules, 71/192 creative approvals and 138/426 trial calendars. The sample view is available after [running the worked examples](#challenge-the-result).
 
 ### Run local inference
 
-Use an Apple silicon Mac with Swift, Apple Vision, FFmpeg on the executable path and Python 3.12. The first run downloads pinned [Qwen3 4B 4-bit](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit) and [SigLIP base ONNX](https://huggingface.co/Xenova/siglip-base-patch16-224) weights. Inference and campaign data stay local. No API key is needed.
+Use an Apple silicon Mac with Swift, Apple Vision, FFmpeg on the executable path and Python 3.12. The first run downloads pinned model weights. Inference and campaign data stay local. No API key is needed. [Qwen3 4B 4-bit](https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit) · [SigLIP base ONNX](https://huggingface.co/Xenova/siglip-base-patch16-224)
 
 ```sh
 python3.12 -m venv .venv
@@ -94,7 +140,7 @@ The live run writes `runs/output.csv`, `runs/scored.json` and `runs/evaluation/`
 | `evaluation/scored_traces.jsonl` | Retrieved records, frame observations, model calls, decisions and checks |
 | `evaluation/usage_report.md` | Model calls, tokens by role, per-request averages and estimated metered cost |
 
-The measured run used **163 Qwen calls, 11 SigLIP batches and 317 distinct visual inputs**. Vision ran three requests per input. The agent reused 56 language responses. Rules screen drafts for unsupported claims before model review. Across 121 proposed tests, 72 drafts reached review and 66 retained a hypothesis. The total was **40,467 text tokens**, or **80.93 per request**, with **$0 metered inference charges**. Hardware, energy and development conversations are excluded. Greedy decoding, pinned weights and caching reduce variation. Vision versions, frame decoding and hardware arithmetic can still affect fresh inference.
+Greedy decoding, pinned weights and caching reduce variation in live runs. Vision versions, frame decoding and hardware arithmetic can still affect fresh inference.
 
 ### Challenge the result
 
@@ -114,13 +160,13 @@ To compare against the 37 worked examples, use live inference on all sample requ
 python3 code/evaluation/main.py runs/sample.json --dataset dataset --worked-samples
 ```
 
-The sample comparison checks allocation amounts and placements, balances, metric values and units, applicable worked fields, creative base ads, test IDs, statuses and specified prices. The scored set contains additional rule families. The focused tests and altered traces probe those directly. The evaluator expects exactly one record per scored request by default. Use `--subset` for an intentionally limited scored audit. Conflicting observations for a repeated prompt or frame invalidate replay.
+The sample comparison checks allocation amounts and placements, balances, metric values and units, applicable worked fields, creative base ads, test IDs, statuses and specified prices. The scored set contains additional rule families. The focused tests and altered traces probe those directly. The evaluator expects exactly one record per scored request by default. Use `--subset` for an intentionally limited scored audit.
 
 <!-- checkout-only -->
 ### Explore the private checkout
 
 Start with the [running project context](PROJECT_CONTEXT.md) and the [correction and verification report](HANDOFFS/results/06-correction-and-freeze.md). The [agent handoffs and research index](HANDOFFS/README.md) links each prompt to its evidence, including the [earlier independent findings](PEER_REVIEW_FINDINGS.md). These engineering records stay in the private repository and outside the portable package.
 
-Run both live commands, start `python3 dashboard/server.py`, then open the [local dashboard](http://127.0.0.1:8765/). Inspect the decision, original creative, experiments, evidence and checks for any request. The server binds to loopback. The dashboard and project history are checkout tools.
+In the private checkout, use the same dashboard command after a live run creates the scored records under `runs/`. Run sample inference to populate the sample view.
 
 For ongoing review, see [project state](docs/PROJECT_STATE.md), [architecture decisions](docs/adr/README.md) and [next review prompts](review/NEXT_PASS.md) in the source repository. To prepare an independently checked local archive, use `python3 scripts/package.py --destination /path/to/staging`. The separate development transcript requires reviewed exports from finished sessions. Follow the official checkout instructions and preserve actual work when labeling allowed redactions.

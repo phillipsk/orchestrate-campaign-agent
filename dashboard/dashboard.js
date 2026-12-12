@@ -7,6 +7,8 @@ const brand = row => row.evidence.deliveries[0]?.brand || row.request.campaign_i
 const isTest = status => row => row.plan.comparisons_json.some(test => test.status === status);
 const groups = {
   "All decisions": () => true,
+  "Fully booked": row => row.plan.unallocated_budget_usd === 0,
+  "Partly booked": row => row.plan.unallocated_budget_usd > 0 && row.plan.allocations_json.length > 0,
   "Held budget": row => row.plan.unallocated_budget_usd > 0,
   "Full hold": row => row.plan.unallocated_budget_usd > 0 && !row.plan.allocations_json.length,
   "Signed creative rules": row => Object.keys(row.evidence.creative_eligibility || {}).length > 0,
@@ -26,6 +28,7 @@ let requestedCase = params.get("case");
 const panels = [...byId("tabs").children].map(btn => btn.dataset.panel);
 let selectedPanel = panels.includes(params.get("view")) ? params.get("view") : "decision";
 if (params.get("run") === "sample") byId("run").value = "sample";
+const runNames = ["scored", "sample"];
 let controller;
 
 function node(tag, text, style) {
@@ -47,11 +50,18 @@ function fold(title, content) {
   return details;
 }
 
-function table(names, values) {
+function table(label, names, values) {
   const wrap = node("div", undefined, "scroller");
+  wrap.tabIndex = 0;
+  wrap.setAttribute("role", "region");
+  wrap.setAttribute("aria-label", label);
   const el = node("table");
   const header = el.createTHead().insertRow();
-  for (const field of names) header.append(node("th", field));
+  for (const field of names) {
+    const cell = node("th", field);
+    cell.scope = "col";
+    header.append(cell);
+  }
   const body = el.createTBody();
   for (const data of values) {
     const row = body.insertRow();
@@ -61,18 +71,57 @@ function table(names, values) {
   return wrap;
 }
 
+const placement = (evidence, ad, scope) => evidence.deliveries.find(
+  d => d.scope_id === scope && d.ad_id === ad);
+
+function budget({request, plan, evidence}) {
+  const total = Number(request.budget_usd);
+  const spent = plan.allocations_json.reduce((sum, item) => sum + item.allocation_usd, 0);
+  const unspent = plan.unallocated_budget_usd;
+  const bar = byId("allocation");
+  const key = byId("allocation-key");
+  byId("spend").textContent = currency(spent);
+  byId("unspent").textContent = currency(unspent);
+  byId("budget-total").textContent = currency(total);
+  bar.replaceChildren();
+  key.replaceChildren();
+
+  function segment(label, amount, color) {
+    const part = node("div", undefined, "segment " + color);
+    part.style.width = (total > 0 ? 100 * amount / total : 0) + "%";
+    bar.append(part);
+    const item = node("li");
+    const swatch = node("span", undefined, "swatch " + color);
+    swatch.setAttribute("aria-hidden", "true");
+    item.append(swatch, node("span", label + " · " + currency(amount)));
+    key.append(item);
+  }
+
+  for (const [index, item] of plan.allocations_json.entries()) {
+    const scope = item.scope.scope_id;
+    const ad = item.ad_variant_id;
+    const delivery = placement(evidence, ad, scope);
+    const market = delivery?.region || delivery?.country || scope;
+    segment(market + " · " + ad, item.allocation_usd, "segment-" + index % 4);
+  }
+  if (unspent > 0) segment("Unallocated", unspent, "segment-unspent");
+}
+
 function decision({plan, evidence, request}, panel) {
   const note = node("div", undefined, "detail");
   note.append(node("strong", "Why this allocation was recommended"), node("p", plan.rationale));
   panel.append(note, node("h3", "Placement decisions"),
     node("p", human(request.objective) + " · " + human(request.secondary_metric) + " " +
-      request.secondary_operator + " " + Number(request.secondary_limit_pct) + "%", "muted"));
+      request.secondary_operator.replace("<=", "≤").replace(">=", "≥") + " " +
+      Number(request.secondary_limit_pct) + "%", "muted"));
   const placements = plan.decision_metrics_json.map(m => {
-    const row = evidence.deliveries.find(d => d.scope_id === m.scope.scope_id && d.ad_id === m.ad_variant_id);
-    const amount = plan.allocations_json.find(a => a.ad_variant_id === row.ad_id && a.scope.scope_id === row.scope_id);
+    const scope = m.scope.scope_id;
+    const row = placement(evidence, m.ad_variant_id, scope);
+    const amount = plan.allocations_json.find(a => a.ad_variant_id === m.ad_variant_id && a.scope.scope_id === scope);
     const {primary, secondary, projection} = m;
     let status = "Eligible";
-    if (!row.eligible) status = "Outside scope";
+    if (!row) status = "Delivery unavailable";
+    else if (!row.eligible) status = "Outside scope";
     else if (evidence.creative_eligibility?.[row.delivery_id]?.allowed === false) status = "Creative blocked";
     else if (amount) status = "Funded";
     else if (secondary.meets_limit === false) status = "Limit missed";
@@ -81,14 +130,14 @@ function decision({plan, evidence, request}, panel) {
     else status = "Held";
     let rate = secondary.value == null ? human(secondary.status) : secondary.value.toFixed(2) + "%";
     if (secondary.lower_bound != null) rate = secondary.lower_bound + "–" + secondary.upper_bound + "%";
-    let value = primary.value == null ? primary.status :
+    let value = primary.value == null ? human(primary.status) :
       primary.unit === "USD" ? currency(primary.value) : primary.value;
     if (projection?.market_rate != null) rate = projection.market_rate.toFixed(2) + "% projected";
     if (projection) value = (projection.net_value_usd == null ? projection.outcomes :
       currency(projection.net_value_usd)) + " projected";
-    return [row.region || row.country, row.ad_id, row.scope_id, value, rate, status, currency(amount?.allocation_usd || 0)];
+    return [row?.region || row?.country || "—", m.ad_variant_id, scope, value, rate, status, currency(amount?.allocation_usd ?? 0)];
   });
-  panel.append(table(["Market", "Ad", "Scope", "Primary", "Secondary", "Decision", "Allocated"], placements));
+  panel.append(table("Placement decisions", ["Market", "Ad", "Scope", "Primary", "Secondary", "Decision", "Allocated"], placements));
   const projections = plan.decision_metrics_json.filter(m => m.projection);
   if (projections.length) panel.append(fold("Projected outcomes and booking amounts", list(projections.map(m => {
     const p = m.projection;
@@ -122,16 +171,19 @@ function assets({plan, evidence}, panel) {
     if (row.cta) content.append(node("p", "CTA · " + row.cta));
     if (obs?.reason) content.append(node("p", obs.reason, obs.allowed ? "good" : "warn"));
     if (obs?.reference) content.append(fold("Evidence from the asset", node("p", obs.reference)));
-    for (const path of row.media_path.split("\n").filter(Boolean)) {
+    for (const path of (row.media_path || "").split("\n").filter(Boolean)) {
       if (!path.startsWith("media/")) continue;
       const video = path.endsWith(".mp4");
       const asset = node(video ? "video" : "img");
+      const url = "/" + path.split("/").map(encodeURIComponent).join("/");
+      asset.addEventListener("error", () => asset.replaceWith(node("p", "Supplied media unavailable at " + path, "muted")));
       if (video) {
         asset.controls = true;
         asset.preload = "metadata";
-        asset.src = "/" + encodeURI(path) + "#t=" + (obs?.timestamp_ms || 0) / 1000;
+        asset.setAttribute("aria-label", row.brand + " " + row.ad_id + " creative video");
+        asset.src = url + "#t=" + (obs?.timestamp_ms || 0) / 1000;
       } else {
-        asset.src = "/" + encodeURI(path);
+        asset.src = url;
         asset.loading = "lazy";
         asset.alt = row.brand + " " + row.ad_id + " creative";
       }
@@ -158,10 +210,15 @@ function experiments({plan}, panel) {
       if (t.measurement) panel.append(node("p", t.measurement));
       if (t.preflight) panel.append(node("p", t.preflight));
       if (t.funding_status) panel.append(node("p", t.funding_status, "muted"));
-      if (t.estimated_cost_usd != null) panel.append(node("p",
-        currency(t.estimated_cost_usd) + " required · " + currency(t.available_for_test_usd) + " available · " +
-        (t.fits_budget ? "Within budget" : "Over budget"), t.fits_budget ? "good" : "warn"));
-      if (t.slots) panel.append(table(["Slot", "Cost", "Required / available per arm", "Result", "Decision"],
+      if (t.estimated_cost_usd != null) {
+        const deadline = t.fits_deadline == null ? "" :
+          t.fits_deadline ? " · Meets deadline" : " · Misses deadline";
+        panel.append(node("p",
+          currency(t.estimated_cost_usd) + " required · " + currency(t.available_for_test_usd) + " available · " +
+          (t.fits_budget ? "Within budget" : "Over budget") + deadline,
+          t.fits_budget && t.fits_deadline !== false ? "good" : "warn"));
+      }
+      if (t.slots?.length) panel.append(table("Test options", ["Slot", "Cost", "Required / available per arm", "Result", "Decision"],
         t.slots.map(s => [s.name, currency(s.estimated_cost_usd), s.required_per_arm + " / " + s.available_per_arm,
           s.result_date, s.feasible ? "Feasible" : "Defer"])));
     }
@@ -212,8 +269,9 @@ function render() {
   const index = byId("case").selectedIndex;
   const row = subset[index];
   byId("prev").disabled = index <= 0;
-  byId("next").disabled = index >= subset.length - 1;
-  const {request, plan} = row;
+  byId("next").disabled = index < 0 || index >= subset.length - 1;
+  if (!row) return;
+  const {request} = row;
   const route = new URLSearchParams({run: byId("run").value, case: request.case_id, view: selectedPanel});
   history.replaceState(null, "", "?" + route);
   byId("case-meta").textContent = request.case_id + " · Cutoff " + request.as_of + " · Decide by " + request.decision_deadline;
@@ -221,12 +279,13 @@ function render() {
   byId("question").textContent = request.question;
   byId("verdict").textContent = passing(row) ? "Local checks passed" : "Review required";
   byId("verdict").className = passing(row) ? "good" : "warn";
-  const spent = plan.allocations_json.reduce((total, a) => total + a.allocation_usd, 0);
-  byId("spend").textContent = currency(spent);
-  byId("unspent").textContent = currency(plan.unallocated_budget_usd);
-  byId("allocation").style.width = (Number(request.budget_usd) ? 100 * spent / request.budget_usd : 0) + "%";
-  for (const button of byId("tabs").children) button.setAttribute("aria-pressed", button.dataset.panel === selectedPanel);
+  budget(row);
   const panel = byId("panel");
+  for (const button of byId("tabs").children) {
+    const active = button.dataset.panel === selectedPanel;
+    button.setAttribute("aria-pressed", active);
+    if (active) panel.setAttribute("aria-label", button.textContent);
+  }
   panel.replaceChildren();
   const sections = {decision, assets, tests: experiments, sources, checks: agentReview};
   sections[selectedPanel](row, panel);
@@ -239,34 +298,117 @@ function filter() {
   byId("case").replaceChildren(...subset.map(r =>
     new Option(r.request.case_id + " · " + brand(r) + " · " + human(r.request.objective), r.request.case_id)));
   if (subset.some(r => r.request.case_id === prior)) byId("case").value = prior;
+  for (const button of byId("booking-mix").querySelectorAll("button"))
+    button.setAttribute("aria-pressed", button.dataset.group === byId("filter").value);
   render();
+}
+
+function bookingMix() {
+  const mix = byId("booking-mix");
+  const bar = node("div", undefined, "mix-bar");
+  bar.setAttribute("aria-hidden", "true");
+  mix.append(bar);
+  for (const [i, name] of ["Fully booked", "Partly booked", "Full hold"].entries()) {
+    const count = rows.filter(groups[name]).length;
+    const part = node("span", undefined, "mix-key-" + i);
+    part.style.flexGrow = count;
+    bar.append(part);
+    const button = node("button", undefined, "mix-option mix-key-" + i);
+    button.append(node("strong", count), " " + (name === "Full hold" ? "fully held" : name.toLowerCase()));
+    button.type = "button";
+    button.dataset.group = name;
+    button.disabled = !count;
+    button.onclick = () => {
+      const select = byId("filter");
+      select.value = select.value === name ? "All decisions" : name;
+      selectedPanel = "decision";
+      filter();
+      select.focus({preventScroll: true});
+      select.closest(".selector").scrollIntoView({block: "start"});
+    };
+    mix.append(button);
+  }
+}
+
+function updateExamples() {
+  const ids = new Set(rows.map(row => row.request.case_id));
+  const examples = byId("examples");
+  for (const card of examples.querySelectorAll("[data-cases]"))
+    card.hidden = !card.dataset.cases.split(" ").every(id => ids.has("case_" + id));
+  const more = byId("more-examples");
+  for (const item of more.querySelectorAll("li")) {
+    const links = [...item.querySelectorAll("a")];
+    item.hidden = !links.every(link => ids.has(new URL(link.href).searchParams.get("case")));
+  }
+  more.hidden = !more.querySelector("li:not([hidden])");
+  examples.hidden = byId("run").value !== "scored" ||
+    (!examples.querySelector("[data-cases]:not([hidden])") && more.hidden);
+}
+
+function setRunOptions(available) {
+  const run = byId("run");
+  for (const option of run.options) {
+    option.hidden = !available.includes(option.value);
+    option.disabled = option.hidden;
+  }
+  if (!available.includes(run.value)) run.value = available[0] || "";
+  run.disabled = available.length < 2;
+}
+
+async function availableRuns(signal) {
+  const response = await fetch("/runs.json", {signal});
+  if (response.status === 404) return runNames;
+  if (!response.ok) throw Error("Run list unavailable");
+  const available = await response.json();
+  return runNames.filter(name => available[name] === true);
 }
 
 async function load() {
   controller?.abort();
-  controller = new AbortController();
+  const current = new AbortController();
+  controller = current;
+  const {signal} = current;
   byId("summary").textContent = "Reading campaign plans…";
   byId("inspector").hidden = true;
   byId("overview-stats").replaceChildren();
+  byId("booking-mix").replaceChildren();
+  byId("methods-button").disabled = true;
   try {
-    const response = await fetch("/" + byId("run").value + ".json", {signal: controller.signal});
-    if (!response.ok) throw Error();
-    rows = await response.json();
+    let available = await availableRuns(signal);
+    if (signal.aborted) return;
+    setRunOptions(available);
+    while (available.length) {
+      const name = byId("run").value;
+      const response = await fetch("/" + name + ".json", {signal});
+      if (signal.aborted) return;
+      if (response.ok) {
+        const data = await response.json();
+        if (signal.aborted) return;
+        if (!Array.isArray(data) || !data.length) throw Error("No cases found");
+        rows = data;
+        break;
+      }
+      if (response.status !== 404) throw Error("Run unavailable");
+      available = available.filter(option => option !== name);
+      setRunOptions(available);
+    }
+    if (!available.length) throw Error("No runs found");
     const tests = rows.flatMap(r => r.plan.comparisons_json);
     const calls = rows.flatMap(r => r.language_calls || []);
     const total = calls.reduce((sum, c) => sum + c.input_tokens + c.output_tokens, 0);
     const batches = new Map();
     for (const row of rows) {
-      for (const frames of Object.values(row.evidence.media)) {
+      for (const frames of Object.values(row.evidence.media || {})) {
         for (const {scene} of frames) if (scene) batches.set(scene.batch, scene.tokens);
       }
     }
     const sceneTokens = [...batches.values()].reduce((a, b) => a + b, 0);
     const summary = rows.length + " separate requests across " + new Set(rows.map(r => r.request.campaign_id)).size + " client campaigns";
-    byId("summary").textContent = summary + " · " + total.toLocaleString() + " language model tokens";
+    byId("summary").textContent = summary;
     byId("methods-summary").textContent = summary + ". " + calls.filter(c => c.mode === "local").length +
       " language calls across " + total.toLocaleString() + " tokens. " + batches.size +
-      " recorded SigLIP batches used " + sceneTokens.toLocaleString() + " text tokens. Estimated metered cost $0.";
+      " recorded SigLIP batches used " + sceneTokens.toLocaleString() + " text tokens. " +
+      (total + sceneTokens).toLocaleString() + " measured text tokens combined. Estimated metered cost $0.";
     const decisions = calls.filter(call => call.role === "creative reviewer");
     const accepted = decisions.filter(call => call.accepted).length;
     const judgments = tests.filter(t => t.status === "analyzed");
@@ -295,12 +437,19 @@ async function load() {
       const count = rows.filter(predicate).length;
       if (count) byId("filter").add(new Option(key + " (" + count + ")", key, false, prior === key));
     }
-    byId("examples").hidden = byId("run").value !== "scored";
+    updateExamples();
+    bookingMix();
+    const linkedCase = requestedCase;
     filter();
     byId("inspector").hidden = false;
+    if (linkedCase && linkedCase === byId("case").value)
+      byId("case-review").scrollIntoView({block: "start"});
+    byId("methods-button").disabled = false;
   } catch (error) {
-    if (error.name === "AbortError") return;
-    byId("summary").textContent = "Run unavailable. Generate it with code/main.py, then reload.";
+    if (signal.aborted) return;
+    byId("summary").textContent = error.message === "No runs found" ?
+      "No scored or sample run is available. Check that the run traces are present, then reload." :
+      "The run could not be read. Check the local dashboard server, then reload.";
   }
 }
 
@@ -308,8 +457,16 @@ async function openMethods() {
   const panel = byId("reading");
   byId("methods").showModal();
   if (panel.childElementCount) return;
-  const response = await fetch("/methods.md");
-  for (const line of (await response.text()).split("\n").filter(Boolean)) {
+  let markdown;
+  try {
+    const response = await fetch("/methods.md");
+    if (!response.ok) throw Error();
+    markdown = await response.text();
+  } catch {
+    panel.replaceChildren(node("p", "Research links are unavailable from the local server."));
+    return;
+  }
+  for (const line of markdown.split("\n").filter(Boolean)) {
     if (line.startsWith("# ")) continue;
     const link = line.match(/\[([^\]]+)\]\((https:\/\/[^)]+)\)/);
     const block = node(line.startsWith("## ") ? "h3" : "p",
@@ -327,14 +484,15 @@ async function openMethods() {
 
 for (const link of byId("examples").querySelectorAll("a")) {
   link.onclick = event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const target = new URL(link.href).searchParams;
     byId("filter").selectedIndex = 0;
     selectedPanel = target.get("view");
     requestedCase = target.get("case");
     filter();
-    byId("inspector").scrollIntoView({block: "start"});
+    byId("heading").focus({preventScroll: true});
+    byId("case-review").scrollIntoView({block: "start"});
   };
 }
 byId("prev").onclick = () => { byId("case").selectedIndex -= 1; render(); };

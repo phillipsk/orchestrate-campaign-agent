@@ -8,58 +8,99 @@
   <script src="/dashboard.js" defer></script>
 </head>
 <body>
-<header>
+<header class="site-header">
   <div class="wrapper toolbar">
-    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Campaign allocations</div>
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Campaign decisions</div>
     <div class="controls">
       <label for="run">Run</label>
-      <select id="run"><option value="scored">Scored</option><option value="sample">Sample</option></select>
-      <button id="refresh">Reload run</button>
+      <select id="run" disabled><option value="scored">Scored</option><option value="sample">Sample</option></select>
+      <button id="refresh" type="button">Reload</button>
     </div>
   </div>
 </header>
 <main class="wrapper">
-  <section id="overview">
-    <div class="title"><h1>Decision review</h1><button id="methods-button">Project decisions &amp; research ↗</button></div>
-    <div id="summary" role="status">Reading campaign plans…</div>
+  <section id="overview" aria-labelledby="title">
+    <div class="title">
+      <div>
+        <h1 id="title">Are the campaigns working?</h1>
+        <p id="summary" role="status">Reading campaign plans…</p>
+      </div>
+      <button id="methods-button" type="button" disabled>Methods &amp; research</button>
+    </div>
     <div id="overview-stats" class="stats"></div>
+    <div id="booking-mix" aria-label="Filter by budget use" role="group"></div>
   </section>
-  <section id="inspector" hidden>
-    <details id="examples">
-      <summary>Five decisions worth reviewing</summary>
-      <ul>
-        <li><a href="?case=case_638&amp;view=assets">638 · Approved crop</a> and <a href="?case=case_639&amp;view=decision">639 · Locked artwork</a> show how one production rule changes the same $150 decision.</li>
-        <li><a href="?case=case_640&amp;view=tests">640 · Translation</a> and <a href="?case=case_641&amp;view=tests">641 · Translation and button</a> illustrate when a change can be credited to one element.</li>
-        <li><a href="?case=case_433&amp;view=tests">433 · Test options</a> shows why only the accelerated option reports by the deadline.</li>
-      </ul>
-    </details>
+  <section id="inspector" aria-label="Inspect campaign decisions" hidden>
+    <section id="examples" aria-labelledby="examples-heading">
+      <h2 id="examples-heading">Guided case review</h2>
+      <div class="guide">
+        <article class="guide-card" data-cases="293 442">
+          <h3>A market limit changes the booking</h3>
+          <p>A 10% combined ceiling allows 20 projected orders on $120 in 293. Add a 12% market ceiling and Seattle’s 15% rules out that option in 442. The $100 bundle projects 17 orders and leaves $20.</p>
+          <div class="case-links">
+            <a href="?case=case_293&amp;view=decision">293 · Combined limit</a>
+            <a href="?case=case_442&amp;view=decision">442 · Market limit</a>
+          </div>
+        </article>
+        <article class="guide-card" data-cases="71 192">
+          <h3>Creative approval changes the ad</h3>
+          <p>The $150 California training slot in 71 requires forward-facing running footage and a training caption. The $150 fit slot in 192 requires a side view of the clip in motion. Those terms approve different ads.</p>
+          <div class="case-links">
+            <a href="?case=case_71&amp;view=assets">71 · Training footage</a>
+            <a href="?case=case_192&amp;view=assets">192 · Fit footage</a>
+          </div>
+        </article>
+        <article class="guide-card" data-cases="138 426">
+          <h3>An affordable test misses its date</h3>
+          <p>Both plans leave $46 for a $46 test. A December 10 start in 138 meets the December 13 deadline. Starting a day later in 426 moves the result to December 14 and defers the test.</p>
+          <div class="case-links">
+            <a href="?case=case_138&amp;view=tests">138 · On time</a>
+            <a href="?case=case_426&amp;view=tests">426 · Too late</a>
+          </div>
+        </article>
+      </div>
+      <details id="more-examples">
+        <summary>More cases</summary>
+        <ul>
+          <li><a href="?case=case_638&amp;view=assets">638 · Approved crop</a> and <a href="?case=case_639&amp;view=decision">639 · Locked artwork</a> show how an approved crop changes a $150 decision.</li>
+          <li><a href="?case=case_640&amp;view=tests">640 · Caption</a> and <a href="?case=case_641&amp;view=tests">641 · Caption and button</a> show when a result can be attributed to a single change.</li>
+          <li><a href="?case=case_433&amp;view=tests">433 · Test options</a> shows why only the $22 accelerated option reports by the deadline.</li>
+        </ul>
+      </details>
+    </section>
     <div class="selector">
       <div><label for="filter">Review group</label><select id="filter"></select></div>
       <div class="flex"><label for="case">Case</label><select id="case"></select></div>
-      <div class="controls"><button id="prev" aria-label="Previous case">←</button><button id="next" aria-label="Next case">→</button></div>
+      <div class="controls"><button id="prev" type="button" aria-label="Previous case">←</button><button id="next" type="button" aria-label="Next case">→</button></div>
     </div>
-    <article>
-      <div id="case-meta" class="eyebrow"></div>
-      <div class="title"><h2 id="heading"></h2><span id="verdict"></span></div>
-      <p id="question"></p>
-      <div class="budget-grid">
-        <div><div class="eyebrow">Allocated</div><strong id="spend"></strong></div>
-        <div class="flex"><div class="bar"><div id="allocation"></div></div></div>
-        <div class="right"><div class="eyebrow">Unallocated</div><strong id="unspent"></strong></div>
+    <article id="case-review" aria-labelledby="heading">
+      <div class="case-intro">
+        <p id="case-meta" class="eyebrow"></p>
+        <div class="title"><h2 id="heading" tabindex="-1"></h2><span id="verdict"></span></div>
+        <p id="question"></p>
       </div>
+      <section class="budget" aria-label="Rollout budget">
+        <div class="budget-grid">
+          <div><div class="eyebrow">Allocated</div><strong id="spend"></strong></div>
+          <div><div class="eyebrow">Unallocated</div><strong id="unspent"></strong></div>
+          <div><div class="eyebrow">Request budget</div><strong id="budget-total"></strong></div>
+        </div>
+        <div id="allocation" class="bar" aria-hidden="true"></div>
+        <ul id="allocation-key" class="allocation-key" aria-label="Allocation by placement"></ul>
+      </section>
       <nav id="tabs" aria-label="Case review">
-        <button data-panel="decision">Decision</button>
-        <button data-panel="assets">Creative</button>
-        <button data-panel="tests">Experiments</button>
-        <button data-panel="sources">Evidence</button>
-        <button data-panel="checks">Agent review</button>
+        <button type="button" data-panel="decision" aria-controls="panel">Decision</button>
+        <button type="button" data-panel="assets" aria-controls="panel">Creative</button>
+        <button type="button" data-panel="tests" aria-controls="panel">Experiments</button>
+        <button type="button" data-panel="sources" aria-controls="panel">Evidence</button>
+        <button type="button" data-panel="checks" aria-controls="panel">Agent review</button>
       </nav>
-      <div id="panel"></div>
+      <div id="panel" role="region"></div>
     </article>
   </section>
 </main>
-<dialog id="methods">
-  <div class="title"><h2>Project decisions</h2><button id="close">Close</button></div>
+<dialog id="methods" aria-labelledby="methods-heading">
+  <div class="title"><h2 id="methods-heading">Methods &amp; research</h2><button id="close">Close</button></div>
   <p id="methods-summary"></p>
   <p>Each case represents a separate client decision. We rank spending against the client’s qualifying outcome, check the protected metric and retain any balance that lacks a supported use.</p>
   <details open><summary>How the agents collaborate</summary>
@@ -80,7 +121,6 @@
     <p>Allow for both arms and any setup fee after rollout. Check how many eligible people can enter each day, whether the available roster is large enough and when the last outcome is settled. Confirm statistical power separately. A small, affordable experiment may still leave the team unable to distinguish the two versions.</p>
   </details>
   <details><summary>Research and case studies</summary><div id="reading"></div></details>
-  <details><summary>Repository, submission and privacy</summary><p>The original implementation lives in a private repository. The supplied inputs, run data and coding transcript stay local. Submission requires the code archive, generated CSV and a separate archive of reviewed development logs and coding sessions.</p></details>
 </dialog>
 </body>
 </html>

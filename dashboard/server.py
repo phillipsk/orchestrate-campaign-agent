@@ -1,6 +1,7 @@
 """Serve campaign reviews and supplied creative files on loopback only."""
 
 import argparse
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -12,17 +13,32 @@ FILES = {
     "/methods.md": (ROOT / "code/methods.md", "text/markdown; charset=utf-8"),
     "/dashboard.js": (ROOT / "dashboard/dashboard.js", "text/javascript; charset=utf-8"),
     "/styles.css": (ROOT / "dashboard/styles.css", "text/css; charset=utf-8"),
-    "/scored.json": (ROOT / "runs/scored.json", "application/json; charset=utf-8"),
-    "/sample.json": (ROOT / "runs/sample.json", "application/json; charset=utf-8"),
 }
+JSON_TYPE = "application/json; charset=utf-8"
 MEDIA = (ROOT / "dataset/media").resolve()
 TYPES = {".jpg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4"}
+
+
+def runs():
+    """A local run takes precedence. A clean package has only scored JSONL."""
+    scored = ROOT / "runs/scored.json"
+    return {
+        "scored": scored if scored.is_file() else ROOT / "evaluation/scored_traces.jsonl",
+        "sample": ROOT / "runs/sample.json",
+    }
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         route = unquote(urlsplit(self.path).path)
+        if route == "/runs.json":
+            available = {name: path.is_file() for name, path in runs().items()}
+            self.respond(json.dumps(available).encode(), JSON_TYPE)
+            return
         resource = FILES.get(route)
+        if route in ("/scored.json", "/sample.json"):
+            name = route.removeprefix("/").removesuffix(".json")
+            resource = (runs()[name], JSON_TYPE)
         if route.startswith("/media/"):
             path = (MEDIA / route.removeprefix("/media/")).resolve()
             if path.is_relative_to(MEDIA) and path.suffix in TYPES:
@@ -32,9 +48,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         path, content_type = resource
         content = path.read_bytes()
+        if path.suffix == ".jsonl":
+            # Preserve the exact per-case objects. No data conversion or file
+            # writes are needed to serve the trace as a JSON array.
+            content = b"[" + b",".join(content.splitlines()) + b"]"
+        self.respond(content, content_type)
+
+    def respond(self, content, content_type):
         end = len(content) - 1
         start = 0
-        if path.suffix == ".mp4" and self.headers.get("Range", "").startswith("bytes="):
+        if content_type == "video/mp4" and self.headers.get("Range", "").startswith("bytes="):
             try:
                 first, last = self.headers["Range"][6:].split("-")
                 start = int(first)

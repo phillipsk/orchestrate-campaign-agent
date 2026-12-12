@@ -101,12 +101,14 @@ def main():
         path for path in (ROOT / "code").rglob("*")
         if path.is_file() and path.suffix in {".py", ".swift"}
     ), ROOT / "tests/check_evaluator.py", ROOT / "review/check_budgets.py",
+        *(ROOT / "dashboard" / name for name in ("index.html", "styles.css", "dashboard.js", "server.py")),
         *sorted((ROOT / "tests").glob("test_*.py"))]
     generated = [args.run / "evaluation" / filename for filename in (
         "evaluation.md", "usage_report.md", "scored_traces.jsonl",
     )]
     with TemporaryDirectory(dir=args.destination) as staging:
-        # The dashboard and private review notes are checkout tools, absent from the portable archive.
+        # Only the public case viewer belongs in the archive. The repository's
+        # research notes and links to the private review process stay behind.
         readme = Path(staging) / "README.md"
         text = (ROOT / "README.md").read_text(encoding="utf-8").partition("<!-- checkout-only -->")[0]
         readme.write_text(text.rstrip() + "\n", encoding="utf-8")
