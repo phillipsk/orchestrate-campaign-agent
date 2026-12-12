@@ -1,0 +1,136 @@
+"""Price separate two-arm trials and check enrollment and settlement calendars."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+from math import ceil
+import calendar
+import re
+
+MONTHS = {name.lower(): i for i, name in enumerate(calendar.month_name) if name}
+DATE = r"\b(?:\d{4}-\d\d-\d\d|(?:" + "|".join(MONTHS) + r") \d{1,2})\b"
+AMOUNT = r"\$(\d+(?:\.\d{1,2})?)"
+WORDS = "zero one two three four five six seven eight nine ten".split()
+
+
+def read_date(text, start):
+    match = re.search(DATE, text, re.I)
+    if not match:
+        return None
+    if "-" in match[0]:
+        return date.fromisoformat(match[0])
+    month, day = match[0].lower().split()
+    value = date(start.year, MONTHS[month], int(day))
+    if value < start - timedelta(days=180):
+        value = value.replace(year=start.year + 1)
+    return value
+
+
+def trial_price(text):
+    per_arm = re.search(AMOUNT + r"(?: of media)?(?:-| )(?:per|for each)[ -]arm", text, re.I)
+    if not per_arm:
+        return None
+    fee = re.search(r"(?:one.time |setup is |setup fee of )" + AMOUNT, text, re.I)
+    setup = Decimal(fee[1]) if fee else Decimal(0)
+    price = Decimal(per_arm[1])
+    return {"media_per_arm_usd": float(price), "setup_fee_usd": float(setup),
+            "estimated_cost_usd": float(price * 2 + setup)}
+
+
+def enrollment(text):
+    need = re.search(r"(?:book|needs|takes) (\d+)", text)
+    daily = re.search(r"(\d+) (?:assigned )?per arm (?:per|each) day", text)
+    available = re.search(r"(\d+) (?:approved unique users|available) per arm", text)
+    if not (need and daily and available):
+        return None
+    return int(need[1]), int(daily[1]), int(available[1])
+
+
+def signed_slots(note, start, deadline, balance):
+    lag = re.search(r"(\w+) (?:more )?days? after delivery", note, re.I)
+    if not lag or not (lag[1].isdigit() or lag[1].lower() in WORDS):
+        return []
+    review_days = int(lag[1]) if lag[1].isdigit() else WORDS.index(lag[1].lower())
+    offers = []
+    for sentence in re.split(r"(?<=\.)\s+", note):
+        total = re.search(r"(\w+) costs " + AMOUNT + r" total", sentence)
+        if total:
+            offers.append((total[1], sentence, {"estimated_cost_usd": float(total[2])}))
+    if not offers and trial_price(note):
+        offers.append(("Quoted placement", note, trial_price(note)))
+
+    slots = []
+    for name, terms, price in offers:
+        details = enrollment(terms.lower())
+        if not details:
+            continue
+        need, daily, available = details
+        days = ceil(need / daily) if daily else None
+        result = start + timedelta(days=days + review_days) if days else None
+        slot = dict(price, name=name, required_per_arm=need, daily_per_arm=daily,
+                    available_per_arm=available, fits_inventory=available >= need and daily > 0,
+                    start_date=start.isoformat(), delivery_days=days, review_days=review_days,
+                    result_date=result.isoformat() if result else None,
+                    fits_budget=price["estimated_cost_usd"] <= balance)
+        if deadline:
+            slot.update(deadline=deadline.isoformat(), fits_deadline=bool(result and result <= deadline))
+        slot["feasible"] = slot["fits_budget"] and slot["fits_inventory"] and slot.get("fits_deadline", True)
+        slots.append(slot)
+    return slots
+
+
+def assess_trial(request, evidence, balance):
+    """Use the active dated quote in preference to stale estimates in the narrative."""
+    question = request["question"]
+    fields = {"available_for_test_usd": balance}
+    for limit in sorted(evidence["active_limits"], key=lambda x: (x["effective_on"], x["reported_on"]), reverse=True):
+        note = limit["reason"]
+        if "after delivery" not in note.lower() or "per arm" not in note.lower():
+            continue
+        today = date.fromisoformat(request["as_of"])
+        start = read_date(note, today)
+        if not start:
+            continue
+        deadline = read_date(question, today)
+        slots = signed_slots(note, max(start, today), deadline, balance)
+        if not slots:
+            continue
+        best = max(slots, key=lambda s: (s["feasible"], s.get("fits_deadline", True),
+                                         s["fits_budget"], s["required_per_arm"]))
+        fields.update(best, slots=slots, quote_id=limit["limit_id"],
+                      selected_slot=best["name"] if best["feasible"] else None)
+        return fields
+
+    price = trial_price(question)
+    if price:
+        fields.update(price, fits_budget=price["estimated_cost_usd"] <= balance)
+    return fields
+
+
+def trial_conclusion(fields):
+    if "estimated_cost_usd" not in fields:
+        return ""
+    cost = fields["estimated_cost_usd"]
+    balance = fields["available_for_test_usd"]
+    if fields.get("slots"):
+        parts = []
+        for slot in fields["slots"]:
+            shortfall = slot["required_per_arm"] - slot["available_per_arm"]
+            days = slot["delivery_days"]
+            outcome = (f"{slot['name']} costs ${slot['estimated_cost_usd']:g} for both arms and needs "
+                       f"{slot['required_per_arm']} per arm. From {slot['start_date']}, allow "
+                       f"{days} day{'s' if days != 1 else ''} for delivery and {slot['review_days']} "
+                       f"for review. Earliest result at full enrollment is {slot['result_date']}.")
+            if shortfall > 0:
+                outcome += f" Add {shortfall} unique eligible participants per arm."
+            if not slot.get("fits_deadline", True):
+                outcome += f" This misses {slot['deadline']}. Move the review or start earlier."
+            if not slot["fits_budget"]:
+                outcome += f" The remaining ${balance:g} falls short."
+            parts.append(outcome)
+        selection = fields["selected_slot"]
+        parts.append(f"Choose {selection}." if selection else "Defer the test under the current terms.")
+        return " ".join(parts)
+    gap = round(balance - cost, 2)
+    note = f"${gap:g} spare" if gap >= 0 else f"${-gap:g} short"
+    return (f"Two arms plus fees cost ${cost:g} against ${balance:g} left ({note}). "
+            f"Each arm could receive ${max(0, balance - fields['setup_fee_usd']) / 2:.2f} after fees.")

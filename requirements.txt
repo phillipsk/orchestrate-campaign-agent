@@ -1,0 +1,7 @@
+# Python 3.12 on Apple silicon. A replay uses only the Python standard library.
+huggingface-hub==2.7.0 ; sys_platform == "darwin" and platform_machine == "arm64"
+mlx==0.32.5 ; sys_platform == "darwin" and platform_machine == "arm64"
+mlx-lm==0.32.2 ; sys_platform == "darwin" and platform_machine == "arm64"
+mlx-metal==0.32.5 ; sys_platform == "darwin" and platform_machine == "arm64"
+transformers==5.27.1 ; sys_platform == "darwin" and platform_machine == "arm64"
+tokenizers==0.23.3 ; sys_platform == "darwin" and platform_machine == "arm64"

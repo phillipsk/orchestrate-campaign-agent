@@ -1,0 +1,275 @@
+"""Verify arm coverage, creative sources and test feasibility against original terms."""
+
+import re
+from datetime import date, datetime, timedelta
+from math import ceil
+from pathlib import Path
+
+from .decision import facts, metrics_match, number, same_number
+from .sources import grouped, latest_limits
+
+
+def completed_tests(request, source, comparisons):
+    tests = grouped(source["comparisons"], "comparison_id")
+    deliveries = {x["delivery_id"]: x for x in source["deliveries"]}
+    analyses = [item for item in comparisons if item["status"] == "analyzed"]
+    if len(analyses) != len(tests) or {x["comparison_id"] for x in analyses} != set(tests):
+        return False
+    for test in analyses:
+        arms = grouped(tests[test["comparison_id"]], "arm_id")
+        observed = {item["arm_id"]: item for item in test["arm_results"]}
+        if set(arms) != set(observed) or set(test["arms"]) != set(arms) or len(arms) < 2:
+            return False
+        if not test["varied"] or not test["held_fixed"] or len(observed) != len(test["arm_results"]):
+            return False
+        delivered = [deliveries[d["delivery_id"]] for d in tests[test["comparison_id"]]]
+        if len({d["cta"] for d in delivered}) > 1 and "CTA" in test["held_fixed"]:
+            return False
+        # Independently test script switches and the audience setting against the served catalog.
+        scripts = {bool(re.search(r"[\u0900-\u097f\u0c00-\u0c7f]", d["ad_copy"] or "")) for d in delivered}
+        if len(scripts) == 2:
+            if any(d["language"] not in test["finding"] for d in delivered):
+                return False
+            if len({d["cta"] for d in delivered}) > 1:
+                if test.get("support") != "whole ad" or "button change" not in test["finding"]:
+                    return False
+            elif test.get("support") == "single change" and "translation" not in test["finding"]:
+                return False
+        qualified = {}
+        uncertain = False
+        for arm, entries in arms.items():
+            result = observed[arm]
+            ids = sorted(x["delivery_id"] for x in entries)
+            if sorted(result["delivery_ids"]) != ids or arm not in test["finding"]:
+                return False
+            strata = result.get("strata") or [result]
+            if sorted(key for group in strata for key in group["delivery_ids"]) != ids:
+                return False
+            if len(strata) > 1 and any(result[name]["value"] is not None for name in ("primary", "secondary")):
+                return False
+            if len(strata) > 1:
+                uncertain = True
+            for item in strata:
+                rows = [deliveries[key] for key in item["delivery_ids"]]
+                if len({(row["scope_id"], row["ad_id"]) for row in rows}) != 1:
+                    return False
+                truth = facts(request, rows)
+                if not metrics_match(request, item, truth):
+                    return False
+                if not all(key in test["finding"] for key in item["delivery_ids"]):
+                    return False
+                if f"${float(truth['spend']):.2f}" not in test["finding"]:
+                    return False
+                if truth["count"] is not None and f"{truth['count']} qualifying" not in test["finding"]:
+                    return False
+                if truth["primary"] is None or truth["secondary"][2] is None:
+                    uncertain = True
+                elif truth["secondary"][2]:
+                    qualified[arm] = truth["primary"]
+        winners = re.findall(r"\b(arm_\d+) leads\b", test["finding"])
+        if uncertain or not qualified:
+            if winners:
+                return False
+        else:
+            best = min if request["objective"] == "cost_per_outcome" else max
+            if len(winners) != 1 or qualified.get(winners[0]) != best(qualified.values()):
+                return False
+        if len(test["varied"]) > 1 and test.get("support") == "single change":
+            return False
+    return True
+
+
+def supported_reference(item, row, media):
+    reference = item["reference"]
+    if row["delivery_id"] != item.get("delivery_id", row["delivery_id"]):
+        return False
+    if row["ad_id"] != item["ad_variant_id"] and row["ad_source"] != "peer":
+        return False
+    if not reference.startswith("media/"):
+        copy = (row["ad_copy"] or "").strip()
+        cta = row["cta"] or ""
+        return bool((copy and (copy in reference or reference in copy)) or (cta and cta in reference))
+    path = next((p for p in row["media_path"].splitlines() if reference.startswith(p)), None)
+    if not path or not media.get(path):
+        return False
+    observations = media[path]
+    if Path(path).suffix.lower() == ".mp4":
+        timestamp = re.search(r" at (\d+):(\d{2}(?:\.\d+)?)", reference)
+        if not timestamp or float(timestamp[2]) >= 60:
+            return False
+        ms = int(60000 * int(timestamp[1]) + round(float(timestamp[2]) * 1000))
+        if item.get("timestamp_ms", ms) != ms:
+            return False
+        segments = row.get("segments", [])
+        if segments and not any(r["segment_start_ms"] <= ms < r["segment_end_ms"] for r in segments):
+            return False
+        observations = [frame for frame in observations
+                        if frame["seconds"] is not None and round(1000 * frame["seconds"]) == ms]
+    if not observations:
+        return False
+    description = reference[len(path):].casefold()
+    for frame in observations:
+        tokens = [text[:90] for text in frame["text"]]
+        tokens.extend(label.replace("_", " ") for label in frame["labels"])
+        if frame.get("faces"):
+            tokens.append(f"detected faces {frame['faces']}")
+        tokens.extend(f"{k} {v:.0%}" for k, v in frame.get("colors", {}).items() if v >= .1)
+        if any(text.strip() and text.casefold() in description for text in tokens):
+            return True
+    return False
+
+
+def creative_support(request, evidence, plan):
+    suggestions = plan["creative_recommendations_json"]
+    rows = evidence["deliveries"] + evidence.get("peer_deliveries", [])
+    funded = {(x["scope"]["scope_id"], x["ad_variant_id"]) for x in plan["allocations_json"]}
+    for row in rows:
+        if (row["scope_id"], row["ad_id"]) not in funded:
+            continue
+        clearance = evidence.get("creative_eligibility", {}).get(row["delivery_id"])
+        if clearance:
+            claim = {**clearance, "ad_variant_id": row["ad_id"], "delivery_id": row["delivery_id"]}
+            if not clearance["allowed"] or not supported_reference(claim, row, evidence["media"]):
+                return False
+    client_ads = {row["ad_id"] for row in evidence["deliveries"]}
+    if not suggestions:
+        if evidence.get("creative_eligibility") or any(t["status"] == "proposed" for t in plan["comparisons_json"]):
+            return False
+        if re.search(
+            r"cite the detail|placement approval requires|what exactly should we keep visible|"
+            r"opening edit|opening-shot test|give its timestamp|brief for (?:one|a) new|cite the specific timestamp",
+            request["question"], re.I,
+        ):
+            return False
+    return all(
+        (item["ad_variant_id"] is None or item["ad_variant_id"] in client_ads)
+        and item["reference"].strip() and item["element"].strip() and item["proposed_change"].strip()
+        and any(supported_reference(item, row, evidence.get("media", {})) for row in rows)
+        for item in suggestions
+    )
+
+
+def test_cost(text):
+    arm = re.search(r"\$(\d+(?:\.\d+)?)(?: of media)?(?: per arm| for each arm|-per-arm)", text, re.I)
+    if arm:
+        fee = re.search(r"(?:one-time |setup is )\$(\d+(?:\.\d+)?)", text, re.I)
+        return number(arm[1]) * 2 + (number(fee[1]) if fee else 0)
+    return None
+
+
+def calendar_date(text, year):
+    match = re.search(r"\d{4}-\d{2}-\d{2}|[A-Z][a-z]+ \d{1,2}\b", text)
+    if not match:
+        raise ValueError("Missing calendar date")
+    if "-" in match[0]:
+        return date.fromisoformat(match[0])
+    return datetime.strptime(f"{match[0]} {year}", "%B %d %Y").date()
+
+
+def validate_schedule(test, request, terms, remaining):
+    """Rebuild each quoted slot independently, including sample supply and full delivery days."""
+    year = request["as_of"][:4]
+    start, deadline = calendar_date(terms, year), calendar_date(request["question"], year)
+    delay = re.search(r"(?:allow|Allow) (\d+|one|two|three) (?:more )?days? after delivery", terms)
+    if not delay:
+        return False
+    review = int(delay[1]) if delay[1].isdigit() else {"one": 1, "two": 2, "three": 3}[delay[1]]
+    quoted = re.findall(r"\w+ costs \$(\d+) total, ([^.]+)", terms)
+    if not quoted:
+        quoted = [(test_cost(terms), terms)]
+    if len(test.get("slots", [])) != len(quoted):
+        return False
+    feasible = []
+    for price, description in quoted:
+        minimum = re.search(r"(?:needs|book|takes) (\d+)", description)
+        supply = re.search(r"(\d+) (?:approved unique users per arm in total|available per arm)", description)
+        throughput = re.search(r"(\d+) (?:assigned )?per arm (?:each|per) day", description)
+        if not (minimum and supply and throughput):
+            return False
+        required, available, daily = int(minimum[1]), int(supply[1]), int(throughput[1])
+        days = ceil(required / daily)
+        end = start + timedelta(days=days + review)
+        cost = number(price)
+        valid = cost <= remaining and required <= available and end <= deadline
+        expected = {
+            "required_per_arm": required, "available_per_arm": available, "daily_per_arm": daily,
+            "fits_inventory": required <= available, "start_date": start.isoformat(),
+            "delivery_days": days, "review_days": review, "result_date": end.isoformat(),
+            "fits_deadline": end <= deadline, "fits_budget": cost <= remaining, "feasible": valid,
+        }
+        slot = next((x for x in test["slots"] if same_number(x["estimated_cost_usd"], cost)), None)
+        if slot is None or any(slot.get(k) != v for k, v in expected.items()):
+            return False
+        if valid:
+            feasible.append(slot)
+    chosen = max(feasible, key=lambda x: x["required_per_arm"]) if feasible else None
+    if test.get("selected_slot") != (chosen["name"] if chosen else None):
+        return False
+    return any(
+        same_number(test["estimated_cost_usd"], slot["estimated_cost_usd"])
+        and test.get("fits_deadline") == slot["fits_deadline"]
+        and (not chosen or chosen == slot)
+        for slot in test["slots"]
+    )
+
+
+def proposed_tests(request, source, plan):
+    proposals = [item for item in plan["comparisons_json"] if item["status"] == "proposed"]
+    question = request["question"]
+    remaining = number(plan["unallocated_budget_usd"])
+    explicit = test_cost(question)
+    signed = [x["reason"] for x in latest_limits(source["limits"]).values()
+              if "start date is day zero" in x["reason"].lower()]
+    conditional = re.search(r"test for (ad_\d+) only if .*?settled count of zero", question)
+    if conditional:
+        zero = any(row["ad_id"] == conditional[1] and row["eligible"] and row["outcome"]
+                   and row["outcome"]["count"] == 0 for row in source["deliveries"])
+        if zero != bool(proposals):
+            return False
+    required = re.search(
+        r"draft creative question|propose (?:a|an|one) |design (?:a|an) (?:test|comparison)|"
+        r"give a (?:controlled )?follow-up|specify a follow-up|propose a next edit|"
+        r"recommend a single opening edit|testable sentence", question, re.I
+    )
+    confounded = any(t.get("support") == "separate cohorts" for t in plan["comparisons_json"])
+    if not proposals and (explicit is not None or signed or required or confounded):
+        return False
+    for test in proposals:
+        if test["comparison_id"] is not None or len(set(test["arms"])) != 2:
+            return False
+        if not test["varied"] or not test["held_fixed"] or not test["decision_rule"].strip():
+            return False
+        base = next((row for row in source["deliveries"] if row["eligible"] and row["ad_id"] == test["base_ad"]
+                     and row["scope_id"] == test["scope_id"]), None)
+        if not base or (conditional and test["base_ad"] != conditional[1]):
+            return False
+        market = re.search(r"test slot in (.+?) using", question)
+        if market and market[1] != base["region"]:
+            return False
+        if "audience-message" in question.lower():
+            if "engineering" not in test["arms"][1].lower() or "copy" in test["held_fixed"]:
+                return False
+        if not re.search(r"\brandomize\b", test.get("assignment", ""), re.I):
+            return False
+        if "disjoint" not in test["assignment"] or "power" not in test["assignment"]:
+            return False
+        rule = test["decision_rule"]
+        for key in ("success_event", "secondary_metric", "secondary_operator"):
+            if request[key].replace("_", " ") not in rule:
+                return False
+        if f"{float(request['secondary_limit_pct']):g}%" not in rule:
+            return False
+        if "available_for_test_usd" in test and number(test["available_for_test_usd"]) != remaining:
+            return False
+        if signed and not validate_schedule(test, request, signed[0], remaining):
+            return False
+        if explicit is not None and not same_number(test.get("estimated_cost_usd"), explicit):
+            return False
+        if "estimated_cost_usd" in test:
+            if not signed and explicit is None:
+                return False
+            if number(test["available_for_test_usd"]) != remaining:
+                return False
+            if test["fits_budget"] != (number(test["estimated_cost_usd"]) <= remaining):
+                return False
+    return True
