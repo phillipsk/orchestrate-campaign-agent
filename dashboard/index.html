@@ -65,13 +65,13 @@
   <details open><summary>How the agents collaborate</summary>
     <ol>
       <li>The evidence tool reads the brief, eligible markets, delivery reports and current signed instructions at the cutoff.</li>
-      <li>Apple Vision reads the actual creative. The planner checks the approved product, language, format and served window before assigning money.</li>
+      <li>Apple Vision reads the creative. SigLIP checks selected scenes against the signed description. The planner checks the product, language, format and served window. Unverified placements stay unfunded.</li>
       <li>The allocation solver applies booking prices, capacity, spend limits and the client’s objective.</li>
       <li>The experiment designer proposes a hypothesis for a fixed change. A second local model call reviews it. The solver owns the spend and the test calendar.</li>
       <li>The evaluator checks the result against a fresh read of the original data. A pass covers those checks. Creative meaning and causal judgments still need review.</li>
     </ol>
     <p id="method-counts"></p>
-    <p>We limit language generation to hypotheses and a possible headline. Early drafts sometimes changed eligibility or introduced a peer’s offer. The system now takes the offer, market and qualifying action from client evidence. The reviewer can withhold a draft without affecting spend.</p>
+    <p>The language model can extract an approved phrase for emphasis, propose a hypothesis or draft a headline. The system takes the offer, market and qualifying action from client evidence. Withholding a draft leaves spend unchanged.</p>
   </details>
   <details><summary>Why signed evidence matters</summary><p>A provisional cap can be superseded. A recent operational dashboard can count a different population. We use the report matching the client’s definition, preserve pending outcomes and test conservative bounds when requested.</p></details>
   <details><summary>Why a winning ad can receive zero</summary><p>Eligibility, creative approval and the protected metric come first. We compare whole bookings at their quoted price and only split spend where the terms permit. A future test uses the balance after rollout.</p></details>

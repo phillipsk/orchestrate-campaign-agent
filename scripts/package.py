@@ -98,7 +98,8 @@ def main():
     source = [ROOT / "README.md", ROOT / "requirements.txt", ROOT / "code/methods.md", *sorted(
         path for path in (ROOT / "code").rglob("*")
         if path.is_file() and path.suffix in {".py", ".swift"}
-    ), ROOT / "tests/check_evaluator.py"]
+    ), ROOT / "tests/check_evaluator.py", ROOT / "review/check_budgets.py",
+        *sorted((ROOT / "tests").glob("test_*.py"))]
     generated = [args.run / "evaluation" / filename for filename in (
         "evaluation.md", "usage_report.md", "scored_traces.jsonl",
     )]

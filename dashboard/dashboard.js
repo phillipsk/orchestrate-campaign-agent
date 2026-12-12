@@ -253,10 +253,18 @@ async function load() {
     const tests = rows.flatMap(r => r.plan.comparisons_json);
     const calls = rows.flatMap(r => r.language_calls || []);
     const total = calls.reduce((sum, c) => sum + c.input_tokens + c.output_tokens, 0);
+    const batches = new Map();
+    for (const row of rows) {
+      for (const frames of Object.values(row.evidence.media)) {
+        for (const {scene} of frames) if (scene) batches.set(scene.batch, scene.tokens);
+      }
+    }
+    const sceneTokens = [...batches.values()].reduce((a, b) => a + b, 0);
     const summary = rows.length + " separate requests across " + new Set(rows.map(r => r.request.campaign_id)).size + " client campaigns";
     byId("summary").textContent = summary + " · " + total.toLocaleString() + " language model tokens";
     byId("methods-summary").textContent = summary + ". " + calls.filter(c => c.mode === "local").length +
-      " local language calls across " + total.toLocaleString() + " tokens. Estimated metered cost $0.";
+      " language calls across " + total.toLocaleString() + " tokens. " + batches.size +
+      " recorded SigLIP batches used " + sceneTokens.toLocaleString() + " text tokens. Estimated metered cost $0.";
     const decisions = calls.filter(call => call.role === "creative reviewer");
     const accepted = decisions.filter(call => call.accepted).length;
     const judgments = tests.filter(t => t.status === "analyzed");
