@@ -4,6 +4,8 @@ from hashlib import sha256
 import json
 import re
 
+from trace_integrity import replay_responses
+
 
 MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
 REVISION = "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b"
@@ -32,9 +34,7 @@ class LocalStudio:
         self.cache = {}
         self.replay = replay is not None
         if self.replay:
-            for record in replay:
-                for call in record["language_calls"]:
-                    self.cache[call["key"]] = call["output"]
+            self.cache = replay_responses(replay)
             return
         from huggingface_hub import snapshot_download
         from mlx_lm import load

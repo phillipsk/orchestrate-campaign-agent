@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code"))
 from evaluation.main import AuditDataset, evaluate
 from reports import csv_record, usage_report, verdict
+from trace_integrity import verify_shared_inputs
 
 ARTIFACT_LIMIT = 50_000_000
 
@@ -42,6 +43,7 @@ def validate_output(run, dataset):
         records = [json.loads(line) for line in traces]
     if [record["plan"]["case_id"] for record in records] != expected_ids:
         raise ValueError("Trace case IDs differ from the scored output")
+    verify_shared_inputs(records)
     audit = AuditDataset(dataset)
     verdicts = (run / "evaluation/evaluation.md").read_text(encoding="utf-8")
     if verdicts.count("### case_") != len(requests):

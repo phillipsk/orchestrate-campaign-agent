@@ -19,6 +19,7 @@ from specialists import LocalStudio
 from evidence import open_dataset, requirements, retrieve
 from explanation import citations, rationale
 from metrics import measure, money
+from trace_integrity import replay_media, require_coverage
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,17 +99,13 @@ def load_pairs(dataset, scored, limit):
         return [(req, retrieve(connection, req, briefs)) for req in requests]
 
 
-def replay_inputs(path):
+def replay_inputs(path, expected=None):
     """Replay perception and language calls only. Rebuild decisions from the supplied inputs."""
     with path.open(encoding="utf-8") as handle:
         traces = [json.loads(line) for line in handle]
-    media = defaultdict(dict)
-    for trace in traces:
-        for name, observations in trace["evidence"]["media"].items():
-            for obs in observations:
-                media[name][obs["seconds"]] = obs
-    images = {name: [frames[key] for key in sorted(frames)] for name, frames in media.items()}
-    return images, LocalStudio(traces)
+    if expected is not None:
+        require_coverage(traces, expected)
+    return replay_media(traces), LocalStudio(traces)
 
 
 def main():
@@ -127,7 +124,8 @@ def main():
         parser.error("Use a live model run or a replay")
     pairs = load_pairs(args.dataset, args.scored, args.limit)
     if args.replay:
-        inspected, studio = replay_inputs(args.replay)
+        expected = [req["case_id"] for req, _ in pairs] if args.scored else None
+        inspected, studio = replay_inputs(args.replay, expected)
     else:
         inspected = inspect_media(args.dataset, [], pairs) if args.vision else {}
         studio = LocalStudio() if args.studio else None

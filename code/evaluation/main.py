@@ -16,6 +16,7 @@ from evaluation.comparisons import completed_tests, creative_support, proposed_t
 from evaluation.content import creative_terms, media_coverage
 from evaluation.decision import check_allocation, metric_key, number
 from evaluation.sources import AuditDataset, benchmark_evidence, validate_references
+from trace_integrity import require_coverage, verify_shared_inputs
 
 
 DEFAULT_DATASET = Path(__file__).resolve().parents[2] / "dataset"
@@ -140,20 +141,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
-    parser.add_argument("--worked-samples", action="store_true", help="Compare all samples to the worked plans")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--worked-samples", action="store_true", help="Compare all samples to the worked plans")
+    modes.add_argument("--subset", action="store_true", help="Check only the supplied scored cases for diagnosis")
     args = parser.parse_args()
     audit = AuditDataset(args.dataset)
     with args.run.open(encoding="utf-8") as handle:
         records = [json.loads(line) for line in handle] if args.run.suffix == ".jsonl" else json.load(handle)
+    filename = "sample_marketing_requests.csv" if args.worked_samples else "marketing_requests.csv"
+    with (args.dataset / filename).open(encoding="utf-8", newline="") as handle:
+        expected = {request["case_id"] for request in csv.DictReader(handle)}
+    try:
+        require_coverage(records, expected, subset=args.subset)
+        verify_shared_inputs(records)
+    except (KeyError, TypeError, ValueError) as error:
+        print(f"Invalid trace. {error}", file=sys.stderr)
+        return 1
+    if args.subset:
+        print(f"Diagnostic subset of {len(records)} out of {len(expected)} scored requests")
     worked = validate_samples(records, args.dataset) if args.worked_samples else {}
     passed = 0
-    unique = set()
     for record in records:
         case_id = record["request"]["case_id"]
         checks = evaluate(record["request"], record["evidence"], record["plan"], audit)
         checks.update(worked.get(case_id, {}))
-        checks["unique_request"] = case_id not in unique
-        unique.add(case_id)
         failed = [name for name, result in checks.items() if not result]
         verdict = ", ".join(failed) if failed else "pass"
         print(f"{case_id}: {verdict}")

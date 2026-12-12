@@ -41,7 +41,9 @@ def usage_report(records, inputs, replay):
     total = input_tokens + sum(completions.values())
     lines = [
         "# Usage for the scored run" if not replay else "# Usage for a replay", "",
-        f"{n} marketing requests. Local inference on Apple silicon. {cached} cached or replayed responses.", "",
+        (f"{n} marketing requests. Replay from recorded observations and {cached} language responses. "
+         "No live model calls." if replay else
+         f"{n} marketing requests. Local inference on Apple silicon. {cached} cached responses."), "",
         "| Model or role | Calls | Input tokens | Output tokens | Total tokens | Metered USD |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
