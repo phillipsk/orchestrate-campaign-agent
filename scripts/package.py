@@ -95,7 +95,7 @@ def main():
     args.destination.mkdir(parents=True, exist_ok=True)
     validate_output(args.run, args.dataset)
 
-    source = [ROOT / "README.md", ROOT / "requirements.txt", ROOT / "code/methods.md", *sorted(
+    source = [ROOT / "requirements.txt", ROOT / "code/methods.md", *sorted(
         path for path in (ROOT / "code").rglob("*")
         if path.is_file() and path.suffix in {".py", ".swift"}
     ), ROOT / "tests/check_evaluator.py", ROOT / "review/check_budgets.py",
@@ -103,10 +103,16 @@ def main():
     generated = [args.run / "evaluation" / filename for filename in (
         "evaluation.md", "usage_report.md", "scored_traces.jsonl",
     )]
-    make_zip(args.destination / "code.zip", [
-        *((path, path.relative_to(ROOT)) for path in source),
-        *((path, path.relative_to(args.run)) for path in generated),
-    ])
+    with TemporaryDirectory(dir=args.destination) as staging:
+        # The dashboard and private review notes are checkout tools, absent from the portable archive.
+        readme = Path(staging) / "README.md"
+        text = (ROOT / "README.md").read_text(encoding="utf-8").partition("<!-- checkout-only -->")[0]
+        readme.write_text(text.rstrip() + "\n", encoding="utf-8")
+        make_zip(args.destination / "code.zip", [
+            (readme, readme.name),
+            *((path, path.relative_to(ROOT)) for path in source),
+            *((path, path.relative_to(args.run)) for path in generated),
+        ])
     output = (args.run / "output.csv").read_bytes()
     with TemporaryDirectory(dir=args.destination) as directory:
         temporary = Path(directory) / "output.csv"

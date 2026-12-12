@@ -2,6 +2,8 @@
 
 **Reviewer brief for Claude Opus or another independent model** · HackerRank Orchestrate, December 2026 · [Are the Campaigns Working?](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working)
 
+This brief describes the review at `c2a5ec0`. For the follow-up, use [the current handoffs](review/NEXT_PASS.md) and [project record](docs/PROJECT_STATE.md).
+
 ## Start here
 
 Review the current implementation. Find the most consequential ways it could make a wrong booking, miss a client requirement, or accept an unsupported explanation. Tell the owner which decisions to keep, which to change and how to prove the changes work. **Report first. Leave the solution and generated answers untouched.** Do not upload, submit, push, start paid inference or prepare the interview. Leave transcript export, redaction and packaging for a separate task.
