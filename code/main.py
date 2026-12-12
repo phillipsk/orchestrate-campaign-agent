@@ -8,6 +8,8 @@ import sqlite3
 from collections import defaultdict
 from decimal import Decimal, ROUND_DOWN
 from itertools import islice
+
+from evaluation.main import evaluate
 from pathlib import Path
 
 
@@ -59,8 +61,17 @@ def retrieve(connection, request, briefs):
         })
     comparisons = connection.execute("""
         SELECT t.* FROM ab_tests t JOIN delivery_report d USING (delivery_id)
-        JOIN case_scopes s USING (scope_id)
-        WHERE s.case_id = ? AND t.reported_on <= ? AND d.delivery_date <= ?
+        WHERE t.comparison_id IN (
+            SELECT relevant.comparison_id FROM ab_tests relevant
+            JOIN delivery_report delivery USING (delivery_id)
+            JOIN case_scopes scope USING (scope_id)
+            WHERE scope.case_id = ?
+        ) AND NOT EXISTS (
+            SELECT 1 FROM ab_tests pending
+            JOIN delivery_report delivery USING (delivery_id)
+            WHERE pending.comparison_id = t.comparison_id
+              AND (pending.reported_on > ? OR delivery.delivery_date > ?)
+        )
         ORDER BY comparison_id, arm_id, delivery_id
     """, (request["case_id"], cutoff, cutoff))
     limits = connection.execute("""
@@ -110,6 +121,54 @@ def measure(rows, request):
     }
 
 
+def analyze_comparisons(request, evidence):
+    deliveries = {row["delivery_id"]: row for row in evidence["deliveries"]}
+    tests = defaultdict(lambda: defaultdict(list))
+    for row in evidence["comparisons"]:
+        tests[row["comparison_id"]][row["arm_id"]].append(row)
+
+    comparisons = []
+    for test_id, arms in tests.items():
+        if len(arms) < 2 or any(
+            record["delivery_id"] not in deliveries for records in arms.values() for record in records
+        ):
+            continue
+        results = []
+        for arm_id, records in arms.items():
+            ids = [record["delivery_id"] for record in records]
+            rows = [deliveries[delivery_id] for delivery_id in ids]
+            dimension_fields = ("scope_id", "ad_id")
+            comparable = len({tuple(row[field] for field in dimension_fields) for row in rows}) == 1
+            if not comparable:
+                break
+            results.append({"arm_id": arm_id, "delivery_ids": ids, **measure(rows, request)})
+        if len(results) != len(arms):
+            continue
+
+        findings = []
+        for result in results:
+            primary, secondary = result["primary"], result["secondary"]
+            cost = f"${primary['value']:.2f} per qualifying outcome" if primary["value"] is not None else primary["status"]
+            rate = f"{secondary['value']:.2f}%" if secondary["value"] is not None else secondary["status"]
+            guardrail = {True: "passes", False: "fails", None: "cannot be verified"}[secondary["meets_limit"]]
+            findings.append(f"{result['arm_id']}: {cost}, with {rate} for {secondary['name']}. The secondary limit {guardrail}.")
+        records = [row for rows in arms.values() for row in rows]
+        passing = [row for row in results if row["secondary"]["meets_limit"] is True and row["primary"]["value"] is not None]
+        if passing:
+            preferred = min(passing, key=lambda row: row["primary"]["value"])
+            findings.append(f"{preferred['arm_id']} has the lowest confirmed cost among arms that pass the secondary limit.")
+        comparisons.append({
+            "status": "analyzed",
+            "comparison_id": test_id,
+            "arms": list(arms),
+            "varied": list(dict.fromkeys(row["changed_element"] for row in records)),
+            "held_fixed": list(dict.fromkeys(row["held_fixed"] for row in records)),
+            "arm_results": results,
+            "finding": " ".join(findings),
+        })
+    return comparisons
+
+
 def plan(request, evidence):
     groups = defaultdict(list)
     for row in evidence["deliveries"]:
@@ -151,33 +210,22 @@ def plan(request, evidence):
             remaining -= amount
             used_by_scope[scope] += amount
 
+    comparisons = analyze_comparisons(request, evidence)
+    for comparison in comparisons:
+        refs[comparison["comparison_id"]] = "Recorded test design and deliveries by arm."
     return {
         "case_id": request["case_id"],
         "allocations_json": allocations,
         "unallocated_budget_usd": float(remaining),
         "decision_metrics_json": metrics,
         "creative_recommendations_json": [],
-        "comparisons_json": [],
+        "comparisons_json": comparisons,
         "evidence_refs_json": [{"source_id": source, "detail": detail} for source, detail in sorted(refs.items())],
         "rationale": (
             "Baseline funds eligible placements with confirmed cost per outcome and a confirmed passing secondary metric. "
             "Funds remain unallocated when evidence or spending limits prevent further allocation."
         ),
     }
-
-
-def check(request, evidence, result):
-    spent = sum(Decimal(str(item["allocation_usd"])) for item in result["allocations_json"])
-    remaining = Decimal(str(result["unallocated_budget_usd"]))
-    budget_ok = remaining >= 0 and spent + remaining == Decimal(request["budget_usd"])
-    cutoff = request["as_of"]
-    dates = [row["delivery_date"] for row in evidence["deliveries"]]
-    dates += [
-        report["reported_on"] for row in evidence["deliveries"]
-        for report in (row["outcome"], row["secondary"]) if report
-    ]
-    dates += [row["reported_on"] for row in evidence["comparisons"] + evidence["limits"]]
-    return {"budget_reconciles": budget_ok, "evidence_at_cutoff": all(date <= cutoff for date in dates)}
 
 
 def main():
@@ -201,7 +249,7 @@ def main():
     for request in requests:
         evidence = retrieve(connection, request, briefs)
         result = plan(request, evidence)
-        records.append({"request": request, "evidence": evidence, "plan": result, "checks": check(request, evidence, result)})
+        records.append({"request": request, "evidence": evidence, "plan": result, "checks": evaluate(request, evidence, result)})
     connection.close()
     args.run_dir.mkdir(parents=True, exist_ok=True)
     target = args.run_dir / "sample.json"

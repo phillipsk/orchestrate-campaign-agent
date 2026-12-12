@@ -20,7 +20,7 @@
   td { white-space: nowrap; }
 </style>
 <h1>Campaign allocations</h1>
-<p>Sample baseline · cutoff and budget checks</p>
+<p>Sample baseline · allocations, comparisons, and evaluation</p>
 <div class="summary" id="summary" role="status">Loading sample run…</div>
 <label for="case">Sample case</label>
 <select id="case"></select>
@@ -35,6 +35,10 @@
     <thead><tr><th>Scope</th><th>Ad</th><th>Cost per outcome</th><th>Secondary</th><th>Limit</th><th>Allocation</th></tr></thead>
     <tbody id="metrics"></tbody>
   </table></div>
+  <h3>Completed comparisons</h3>
+  <ul id="comparisons"></ul>
+  <h3>Evaluation</h3>
+  <ul id="checks"></ul>
 </article>
 <script>
   const byId = id => document.getElementById(id);
@@ -54,7 +58,11 @@
     byId("bar").style.width = (total > 0 ? 100 * spent / total : 0) + "%";
     byId("evidence").textContent = "Cutoff " + request.as_of + " · " + evidence.deliveries.length +
       " delivery records · " + new Set(evidence.comparisons.map(row => row.comparison_id)).size +
-      " comparison records grouped by test · " + (checks.budget_reconciles && checks.evidence_at_cutoff ? "both pilot checks passed" : "pilot check failed");
+      " recorded tests";
+    const comparisonFindings = plan.comparisons_json.map(test => test.comparison_id + " · " + test.finding);
+    showItems("comparisons", comparisonFindings.length ? comparisonFindings : ["No completed comparison analyzed for this case."]);
+    showItems("checks", Object.entries(checks).map(([name, pass]) =>
+      name.replaceAll("_", " ") + " · " + (pass ? "Pass" : "Fail")));
     const body = byId("metrics");
     body.replaceChildren();
     for (const metric of plan.decision_metrics_json) {
@@ -70,6 +78,13 @@
       for (const value of values) row.insertCell().textContent = value;
     }
   }
+  function showItems(id, values) {
+    byId(id).replaceChildren(...values.map(value => {
+      const item = document.createElement("li");
+      item.textContent = value;
+      return item;
+    }));
+  }
   async function load() {
     try {
       const response = await fetch("/sample.json");
@@ -80,7 +95,7 @@
       if (records.some(row => row.request.case_id === prior)) byId("case").value = prior;
       const passing = records.filter(row => Object.values(row.checks).every(Boolean)).length;
       byId("summary").textContent = records.length + " cases run · " + passing +
-        " passed both pilot checks · 0 model calls";
+        " passed all pilot checks · 0 model calls";
       render();
     } catch {
       records = [];
