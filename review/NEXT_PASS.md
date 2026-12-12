@@ -33,6 +33,6 @@ cmp runs/candidate/output.csv runs/candidate-replay/output.csv
 ```
 
 4. If a model, model input or environment changed, repeat live inference in another directory. Compare decisions first, then test design, claims, citations, hypothesis retention, total calls and tokens. A changed ledger causes the comparison tool to exit nonzero for investigation. A byte-identical replay alone establishes no live stability.
-5. Record what changed and why in [project state](../docs/PROJECT_STATE.md). Reopen an [architecture decision](../docs/adr/README.md) only if a counterexample undermines its assumptions.
+5. Complete the [README and dashboard refresh checklist](../AGENTS.md#keep-the-readme-and-both-dashboards-current). Record what changed and why in [project state](../docs/PROJECT_STATE.md). Reopen an [architecture decision](../docs/adr/README.md) only if a counterexample undermines its assumptions.
 
 **Stop** when every known material failure has a regression check, all controls pass, every dollar change has source-backed justification, and another independent review finds no new decision-changing error. Reserve time to inspect the actual media and explain a few contrasting cases. Avoid another unrestricted rewrite. A future deployment would need new labeled creatives, an approval workflow and monitored live outcomes.

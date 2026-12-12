@@ -8,6 +8,8 @@
 
 For a blind review, send only the [individual prompt](HANDOFFS/README.md) and original inputs first. Read prior predictions and this record after saving independent expectations.
 
+For implementation work, follow the [README and dashboard refresh checklist](AGENTS.md#keep-the-readme-and-both-dashboards-current) before closing the pass. The integrator records the status of all three views with the verified revision and run.
+
 ## What this system decides
 
 Each request has its own cutoff, objective, protected metric, permitted placements and remaining budget. A booking must be eligible, affordable and supported by the evidence available on that date. Keep unused money visible. Evaluate a future test against the remaining balance separately. Adding all requests into a portfolio would count alternative decisions about the same inventory more than once.
