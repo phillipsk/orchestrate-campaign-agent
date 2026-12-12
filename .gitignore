@@ -7,3 +7,7 @@
 .env
 .venv/
 __pycache__/
+
+/reproduction/
+/submission-stage/
+.DS_Store

@@ -1,183 +1,86 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Campaign allocation dashboard</title>
-<style>
-  :root { font: 16px system-ui, sans-serif; color: #172e2a; background: #f4f6f1; }
-  body { margin: 0 auto; max-width: 1050px; padding: 3rem 1.25rem; }
-  h1 { margin: 0 0 .4rem; font-size: clamp(2rem, 6vw, 3.5rem); letter-spacing: -.05em; }
-  h2 { margin: 0 0 .75rem; }
-  .summary, article { background: white; border: 1px solid #cfdbd2; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
-  label { display: inline-block; margin: .5rem 0; }
-  select, button { font: inherit; padding: .45rem .7rem; border: 1px solid #768e83; border-radius: 6px; color: inherit; background: white; }
-  button { cursor: pointer; }
-  .bar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: #dbe5db; margin: .8rem 0; }
-  .allocated { height: 100%; background: #18735e; }
-  .scroller { overflow: auto; }
-  table { border-collapse: collapse; width: 100%; text-align: left; }
-  th, td { padding: .65rem; border-bottom: 1px solid #e1e8e1; }
-  td { white-space: nowrap; }
-  .decision-review { margin: 1.5rem 0; padding: 1.25rem; border: 1px solid #cfdbd2; border-radius: 12px; background: white; }
-  .decision-review p, details p { max-width: 75ch; line-height: 1.55; }
-  details { padding: .75rem 0; border-top: 1px solid #e1e8e1; }
-  summary { cursor: pointer; font-weight: 650; }
-  summary:focus-visible { outline: 2px solid #18735e; outline-offset: 4px; }
-  li + li { margin-top: .45rem; }
-</style>
-<h1>Campaign allocations</h1>
-<p>Allocations, creative evidence, comparisons, and evaluation</p>
-<section class="decision-review" aria-labelledby="review-title">
-  <h2 id="review-title">Project decisions</h2>
-  <p>We built around one rule: spend only where the evidence available at the decision date supports the client’s objective and secondary limit. We developed on the worked samples, then ran all 500 scored requests and checked the output against the source records.</p>
-  <p>For review, start with the allocation rules, then inspect creative and test recommendations where the decision depends on footage or custom campaign terms.</p>
-  <details>
-    <summary>Repository and development workflow</summary>
-    <p>We cloned the official starter for its dataset and instructions, then created a separate private repository for original source. This preserves the starter inputs and gives the project its own commit history for a future portfolio. The dataset and transcript stay local.</p>
-  </details>
-  <details>
-    <summary>Evidence and reporting cutoffs</summary>
-    <p>We joined each request to its campaign brief, eligible scopes, deliveries, and dated reports. We used the latest matching report published by the cutoff for each delivery and metric. Pending values stay pending because a later result could change the booking decision.</p>
-  </details>
-  <details>
-    <summary>Allocation and unspent budget</summary>
-    <p>We require eligible placement, confirmed outcomes, and a measured secondary rate that passes the client’s limit. Eligible candidates are ranked on historical efficiency, with net contribution used for net-value requests. Scope, ad spend, and fulfillment caps constrain the final spend. This can leave part or all of the budget unallocated. Historical efficiency is an estimate of how the next dollar might perform.</p>
-  </details>
-  <details>
-    <summary>Completed comparisons and proposed tests</summary>
-    <p>We report both arms and their measurements where comparable delivery records are available. A cheaper arm can lose when it misses the secondary limit. Proposed tests specify an edit, controls, and a switching rule. Test cost is compared against the post-rollout balance when the request provides recognizable price terms. Bespoke inventory and schedules still need review.</p>
-  </details>
-  <details>
-    <summary>Creative interpretation and model cost</summary>
-    <p>We used Apple Vision to read text and classify local images and sampled video frames. It gave us timestamped observations without an external API key or metered model charges. The run inspected 127 images and frames. Sampled frames can miss scenes and OCR can misread copy, so check any cited moment that materially changes the recommendation.</p>
-  </details>
-  <details>
-    <summary>Evaluator and local dashboard</summary>
-    <p>We built a separate evaluator to check source dates, eligibility, confirmed outcomes, limits, spending caps, comparison membership, creative citations, and test budget arithmetic. All 500 scored cases passed those local checks. This dashboard reads the generated run and lets you inspect individual decisions. The checks cover structure and constraints, so business judgment and creative relevance still need review.</p>
-  </details>
-  <details>
-    <summary>Submission and transcript privacy</summary>
-    <p>We generated the scored CSV and verified the code archive with the evaluator reports and scored traces. The coding-session trace is a separate export after the session closes. Review the staged export for private details and document any redactions in the development log before packaging it for HackerRank.</p>
-  </details>
-</section>
-<div class="summary" id="summary" role="status">Loading run…</div>
-<label for="run">Run</label>
-<select id="run"><option value="scored">Scored</option><option value="sample">Sample</option></select>
-<label for="case">Case</label>
-<select id="case"></select>
-<button id="refresh" type="button">Reload run</button>
-<article id="details" hidden>
-  <h2 id="heading"></h2>
-  <p id="question"></p>
-  <div class="bar" aria-hidden="true"><div class="allocated" id="bar"></div></div>
-  <p id="budget"></p>
-  <p id="evidence"></p>
-  <details id="case-review">
-    <summary>Why this allocation was recommended</summary>
-    <p id="rationale"></p>
-    <ul id="allocation-decisions"></ul>
-    <details>
-      <summary id="source-heading">Cited evidence</summary>
-      <ul id="sources"></ul>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Campaign allocations · Decision review</title>
+  <link href="/styles.css" rel="stylesheet">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrapper toolbar">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Campaign allocations</div>
+    <div class="controls">
+      <label for="run">Run</label>
+      <select id="run"><option value="scored">Scored</option><option value="sample">Sample</option></select>
+      <button id="refresh">Reload run</button>
+    </div>
+  </div>
+</header>
+<main class="wrapper">
+  <section id="overview">
+    <div class="title"><h1>Decision review</h1><button id="methods-button">Project decisions &amp; research ↗</button></div>
+    <div id="summary" role="status">Reading campaign plans…</div>
+    <div id="overview-stats" class="stats"></div>
+  </section>
+  <section id="inspector" hidden>
+    <details id="examples">
+      <summary>Five decisions worth reviewing</summary>
+      <ul>
+        <li><a href="?case=case_638&amp;view=assets">638 · Approved crop</a> and <a href="?case=case_639&amp;view=decision">639 · Locked artwork</a> show how one production rule changes the same $150 decision.</li>
+        <li><a href="?case=case_640&amp;view=tests">640 · Translation</a> and <a href="?case=case_641&amp;view=tests">641 · Translation and button</a> illustrate when a change can be credited to one element.</li>
+        <li><a href="?case=case_433&amp;view=tests">433 · Test options</a> shows why only the accelerated option reports by the deadline.</li>
+      </ul>
     </details>
+    <div class="selector">
+      <div><label for="filter">Review group</label><select id="filter"></select></div>
+      <div class="flex"><label for="case">Case</label><select id="case"></select></div>
+      <div class="controls"><button id="prev" aria-label="Previous case">←</button><button id="next" aria-label="Next case">→</button></div>
+    </div>
+    <article>
+      <div id="case-meta" class="eyebrow"></div>
+      <div class="title"><h2 id="heading"></h2><span id="verdict"></span></div>
+      <p id="question"></p>
+      <div class="budget-grid">
+        <div><div class="eyebrow">Allocated</div><strong id="spend"></strong></div>
+        <div class="flex"><div class="bar"><div id="allocation"></div></div></div>
+        <div class="right"><div class="eyebrow">Unallocated</div><strong id="unspent"></strong></div>
+      </div>
+      <nav id="tabs" aria-label="Case review">
+        <button data-panel="decision">Decision</button>
+        <button data-panel="assets">Creative</button>
+        <button data-panel="tests">Experiments</button>
+        <button data-panel="sources">Evidence</button>
+        <button data-panel="checks">Agent review</button>
+      </nav>
+      <div id="panel"></div>
+    </article>
+  </section>
+</main>
+<dialog id="methods">
+  <div class="title"><h2>Project decisions</h2><button id="close">Close</button></div>
+  <p id="methods-summary"></p>
+  <p>Each case represents a separate client decision. We rank spending against the client’s qualifying outcome, check the protected metric and retain any balance that lacks a supported use.</p>
+  <details open><summary>How the agents collaborate</summary>
+    <ol>
+      <li>The evidence tool reads the brief, eligible markets, delivery reports and current signed instructions at the cutoff.</li>
+      <li>Apple Vision reads the actual creative. The planner checks the approved product, language, format and served window before assigning money.</li>
+      <li>The allocation solver applies booking prices, capacity, spend limits and the client’s objective.</li>
+      <li>The experiment designer proposes a hypothesis for a fixed change. A second local model call reviews it. The solver owns the spend and the test calendar.</li>
+      <li>The evaluator checks the result against a fresh read of the original data. A pass covers those checks. Creative meaning and causal judgments still need review.</li>
+    </ol>
+    <p id="method-counts"></p>
+    <p>We limit language generation to hypotheses and a possible headline. Early drafts sometimes changed eligibility or introduced a peer’s offer. The system now takes the offer, market and qualifying action from client evidence. The reviewer can withhold a draft without affecting spend.</p>
   </details>
-  <div class="scroller"><table>
-    <thead><tr><th>Scope</th><th>Ad</th><th>Primary</th><th>Secondary</th><th>Limit</th><th>Allocation</th></tr></thead>
-    <tbody id="metrics"></tbody>
-  </table></div>
-  <h3>Creative recommendations</h3>
-  <ul id="creative"></ul>
-  <h3>Comparisons</h3>
-  <ul id="comparisons"></ul>
-  <h3>Evaluation</h3>
-  <ul id="checks"></ul>
-</article>
-<script>
-  const byId = id => document.getElementById(id);
-  const currency = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
-  let records = [];
-  function render() {
-    const record = records.find(row => row.request.case_id === byId("case").value);
-    byId("details").hidden = !record;
-    if (!record) return;
-    const {request, plan, evidence, checks} = record;
-    const spent = plan.allocations_json.reduce((sum, item) => sum + item.allocation_usd, 0);
-    const total = Number(request.budget_usd);
-    byId("heading").textContent = request.case_id + " · " + request.campaign_id;
-    byId("question").textContent = request.question;
-    byId("budget").textContent = currency.format(spent) + " allocated · " +
-      currency.format(plan.unallocated_budget_usd) + " unallocated";
-    byId("bar").style.width = (total > 0 ? 100 * spent / total : 0) + "%";
-    byId("evidence").textContent = "Cutoff " + request.as_of + " · " + evidence.deliveries.length +
-      " delivery records · " + new Set(evidence.comparisons.map(row => row.comparison_id)).size +
-      " recorded tests";
-    byId("rationale").textContent = plan.rationale;
-    const decisions = plan.decision_metrics_json.map(metric => {
-      const {ad_variant_id: ad, scope: {scope_id: scope}, primary, secondary} = metric;
-      const matching = evidence.deliveries.find(row => row.scope_id === scope && row.ad_id === ad);
-      const allocation = plan.allocations_json.find(item => item.scope.scope_id === scope && item.ad_variant_id === ad);
-      let outcome = "No rollout spend in this plan.";
-      if (allocation) outcome = currency.format(allocation.allocation_usd) + " allocated.";
-      else if (matching && !matching.eligible) outcome = "Scope is ineligible.";
-      else if (primary.value === null) outcome = "Primary metric is " + primary.status + ".";
-      else if (secondary.meets_limit === false) outcome = "Measured secondary rate misses the limit.";
-      else if (secondary.meets_limit === null) outcome = "Secondary limit could not be verified.";
-      const limit = Number.isFinite(secondary.limit) ? " Limit " + secondary.operator + " " + secondary.limit + "%." : "";
-      return ad + " · " + scope + " · " + outcome + limit;
-    });
-    showItems("allocation-decisions", decisions.length ? decisions : ["No placements were evaluated in this plan."]);
-    const sources = plan.evidence_refs_json || [];
-    byId("source-heading").textContent = "Cited evidence (" + sources.length + ")";
-    showItems("sources", sources.length ? sources.map(source => source.source_id + " · " + source.detail) : ["No sources cited for this case."]);
-    const comparisonFindings = plan.comparisons_json.map(test => test.status === "analyzed" ? test.comparison_id + " · " + test.finding : "Proposed · " + test.varied.join(", ") + " · " + test.decision_rule);
-    showItems("comparisons", comparisonFindings.length ? comparisonFindings : ["No comparison recorded for this case."]);
-    const recommendations = plan.creative_recommendations_json.map(item => item.proposed_change + " " + item.reference);
-    showItems("creative", recommendations.length ? recommendations : ["No recommendation recorded for this case."]);
-    showItems("checks", Object.entries(checks).map(([name, pass]) =>
-      name.replaceAll("_", " ") + " · " + (pass ? "Pass" : "Fail")));
-    const body = byId("metrics");
-    body.replaceChildren();
-    for (const metric of plan.decision_metrics_json) {
-      const allocation = plan.allocations_json.find(item => item.scope.scope_id === metric.scope.scope_id &&
-        item.ad_variant_id === metric.ad_variant_id);
-      const {primary, secondary} = metric;
-      const values = [metric.scope.scope_id, metric.ad_variant_id,
-        primary.value === null ? primary.status : primary.unit === "USD" ? currency.format(primary.value) : primary.value,
-        secondary.value === null ? secondary.status : secondary.value.toFixed(2) + "%",
-        secondary.meets_limit === null ? "Unknown" : secondary.meets_limit ? "Pass" : "Fail",
-        currency.format(allocation?.allocation_usd ?? 0)];
-      const row = body.insertRow();
-      for (const value of values) row.insertCell().textContent = value;
-    }
-  }
-  function showItems(id, values) {
-    byId(id).replaceChildren(...values.map(value => {
-      const item = document.createElement("li");
-      item.textContent = value;
-      return item;
-    }));
-  }
-  async function load() {
-    try {
-      const response = await fetch("/" + byId("run").value + ".json");
-      if (!response.ok) throw new Error("Missing sample run");
-      records = await response.json();
-      const prior = byId("case").value;
-      byId("case").replaceChildren(...records.map(row => new Option(row.request.case_id, row.request.case_id)));
-      if (records.some(row => row.request.case_id === prior)) byId("case").value = prior;
-      const passing = records.filter(row => Object.values(row.checks).every(Boolean)).length;
-      byId("summary").textContent = records.length + " cases run · " + passing +
-        " passed all local checks";
-      render();
-    } catch {
-      records = [];
-      render();
-      byId("summary").textContent = "Run unavailable. Generate it with code/main.py, then reload.";
-    }
-  }
-  byId("case").addEventListener("change", render);
-  byId("run").addEventListener("change", load);
-  byId("refresh").addEventListener("click", load);
-  load();
-</script>
+  <details><summary>Why signed evidence matters</summary><p>A provisional cap can be superseded. A recent operational dashboard can count a different population. We use the report matching the client’s definition, preserve pending outcomes and test conservative bounds when requested.</p></details>
+  <details><summary>Why a winning ad can receive zero</summary><p>Eligibility, creative approval and the protected metric come first. We compare whole bookings at their quoted price and only split spend where the terms permit. A future test uses the balance after rollout.</p></details>
+  <details><summary>What supports a causal claim</summary><p id="support-counts"></p><p>Disjoint cohorts can be combined when assignment and definitions match. We separate overlapping batches and report changes to the whole ad when several variables moved together.</p></details>
+  <details><summary>Why a test can fit the budget and still fail</summary>
+    <p>Allow for both arms and any setup fee after rollout. Check how many eligible people can enter each day, whether the available roster is large enough and when the last outcome is settled. Confirm statistical power separately. A small, affordable experiment may still leave the team unable to distinguish the two versions.</p>
+  </details>
+  <details><summary>Research and case studies</summary><div id="reading"></div></details>
+  <details><summary>Repository, submission and privacy</summary><p>The original implementation lives in a private repository. The supplied inputs, run data and coding transcript stay local. Submission requires the code archive, generated CSV and a separate archive of reviewed development logs and coding sessions.</p></details>
+</dialog>
+</body>
 </html>
