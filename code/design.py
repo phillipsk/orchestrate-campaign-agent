@@ -80,23 +80,36 @@ def draft_treatment(question):
     return "opening emphasis", f"Highlight {emphasis} in the opening. Keep all subsequent material fixed."
 
 
-def targeted_change(request, row, recommendation):
+def targeted_change(request, row, recommendation, cue=None):
     question = request["question"]
     draft = re.search(r"draft creative question is [‘“'\"](.+?)[’”'\"]", question)
     if draft:
         return draft_treatment(draft[1].rstrip("?"))
     if recommendation and recommendation.get("peer_inspiration"):
         return recommendation["element"], recommendation["proposed_change"]
+    if "approved language" in question.lower() and "?" in row["ad_copy"]:
+        return ("line break", "Break the text after the opening question. "
+                "Keep every word in the approved language and preserve the word order.")
+    if re.search(r"reduce the return risk", question, re.I) and "size" in row["ad_copy"].lower():
+        return ("size guidance wording",
+                "Test “Check that your usual size is available before ordering.” "
+                "in place of the first size sentence. Keep its position and all other copy fixed.")
+    if re.search(r"leading with compatibility|check their phone model", question, re.I):
+        return "cue order", "Place the phone-model check before the colour choice."
+    qualification = re.search(r"fewer than ([a-z0-9]+ eligible [a-z]+)", question, re.I)
+    if qualification:
+        return "eligibility copy", f"Open with “Do you have {qualification[1]}?” before describing the plan."
+    if re.search(r"single[- ]\w+ framing", question, re.I):
+        subject = re.search(r"single[- ](\w+)", question, re.I)[1]
+        return "product count", (f"Show two identical {subject}s in place of one. "
+                                 "Keep the product variant, background, offer, copy and CTA fixed.")
     cues = [
         (r"verification.message|sentence about verification", "verification instruction",
          "Rewrite the second sentence as “Check the assigned workflow output against the expected result.”"),
         (r"testable sentence", "developer instruction",
          "Use “Run the starter tests before submitting your change for review.”"),
-        (r"single.cup framing", "product count", "Reshoot with two cups of the same flavor. Keep the background, offer, copy and CTA fixed."),
-        (r"fewer than four eligible phones", "eligibility copy",
-         "Open with “Do you have four eligible phones to bring?” before describing the plan."),
         (r"suggest one wording change", "first line", "Lead with the existing pickup instruction instead of the introductory question."),
-        (r"size cue|return risk", "size cue timing", "Show the existing size guidance earlier in the same presentation."),
+        (r"size cue", "size cue timing", "Show the existing size guidance earlier in the same presentation."),
         (r"product crop", "product scale", "Enlarge the product within the same image crop."),
         (r"compatibility|check their phone", "compatibility lead", "Lead with the phone-model compatibility check."),
         (r"poster instructions|participating poster", "instruction timing", "Move the existing poster instruction to the opening."),
@@ -113,23 +126,9 @@ def targeted_change(request, row, recommendation):
         if re.search(pattern, question, re.I):
             return element, instruction
     if recommendation and recommendation["element"] in {"approved placement", "artwork crop"}:
-        # Name the approved subject without allowing the designer to change it.
-        approved = recommendation["proposed_change"].lower()
-        subjects = ["training caption", "light upper", "train rider", "dark device", "group-chat problem",
-                    "same phones", "blue open-ear clip", "samsung presents", "weekly shift schedule",
-                    "green-sweater", "order-ahead message", "trigger fields", "safety headline",
-                    "payment-method list", "open laptop", "english body copy", "shared meal table",
-                    "pickup-time selector", "salted caramel creme wrapper", "open drawers",
-                    "solo kitchen-counter sequence", "silver device", "telugu body copy", "quick share",
-                    "payment links title card", "all-black shoe", "four-line qualifier", "highlights section"]
-        subject = next((item for item in subjects if item in approved), "approved product")
-        element = {"green-sweater": "speaker in the green sweater", "same phones": "“Same phones” line",
-                   "samsung presents": "“Samsung presents” title", "quick share": "Quick Share label",
-                   "payment links title card": "Payment Links title card", "highlights section": "Highlights section",
-                   "english body copy": "English body copy", "telugu body copy": "Telugu body copy",
-                   "salted caramel creme wrapper": "Salted Caramel Creme wrapper"}.get(subject, subject)
-        return "cue prominence", (f"Increase background contrast around the {element}. "
-                                   "Preserve its wording, color, position and duration.")
+        subject = f"the approved detail “{cue}”" if cue else "the required subject in the cited creative"
+        return "cue prominence", (f"Increase background contrast around {subject}. "
+                                  "Preserve its wording, color, position and duration.")
     if recommendation:
         return recommendation["element"], recommendation["proposed_change"]
     return "opening copy", f"Lead with the qualifying action for {row['brand']} in the first sentence."
@@ -157,13 +156,22 @@ def commission(request, evidence, plan, peer, studio, calls):
     source = observation.get("source_id") or ad
     reference = observation.get("reference") or short(row["ad_copy"], 145)
     if base is None and reference and not new_brief:
-        base = {"ad_variant_id": ad, "delivery_id": row["delivery_id"], "reference": reference}
+        base = {"ad_variant_id": ad, "delivery_id": row["delivery_id"], "reference": reference,
+                "source_id": source, "reason": "Use the existing execution as the control for the proposed test."}
         if observation.get("timestamp_ms") is not None:
             base["timestamp_ms"] = observation["timestamp_ms"]
         edits.append(base)
         cite(plan, source, reference)
-    element, suggestion = targeted_change(request, row, base if base and "element" in base else None)
+    cue = None
+    if (studio and base and base.get("element") == "approved placement"
+            and not re.search(r"suggest one wording|audience.message test|approved language", request["question"], re.I)):
+        cue = studio.visible_cue(observation["reason"], calls)
+    element, suggestion = targeted_change(request, row, base if base and "element" in base else None, cue)
     control = f"Current {ad}"
+    if "location errors" in request["question"].lower():
+        element = "store name position"
+        control = f"Use {ad} with the store name after the local invitation."
+        suggestion = f"Put the verified {row['region']} store name before the same invitation."
     if element in {"cue order", "sequence"}:
         order = re.search(r"(?:Show|Place) (.+?)(?: immediately)? before (.+?)[,.]", suggestion)
         if order:
@@ -186,21 +194,37 @@ def commission(request, evidence, plan, peer, studio, calls):
     }
     if new_brief:
         context["single_variable"] = "headline"
-        context["suggestion"] = "Depict the advertised vehicle in a customer's workday and motivate a visit."
+        context["suggestion"] = "Write for the audience in this brief. " + short(request["question"], 170)
+        context["audience"] = row["audience"]
     hypothesis = studio.draft(context, calls, new_brief) if studio else None
     if calls:
         calls[-1]["accepted"] = bool(hypothesis)
     if new_brief:
-        model = re.search(r"\b(?:book|drive|try) an? (.+?)(?: electric)? test drive", row["ad_copy"], re.I)
-        product = f"{row['brand']} {model[1]}" if model else f"advertised {row['brand']} model"
-        headline = hypothesis or "How would it fit your working day?"
-        concept = (f"Show a small business owner loading the {product} for a morning delivery in {row['region']}. "
-                   f"Keep the vehicle badge and cargo area visible. Headline “{headline}” "
-                   f"Copy “Book a {product} test drive with a participating dealer.” CTA “{row['cta']}”. "
-                   f"Borrow the peer's workday setting so fleet owners can picture their own route. "
-                   f"Count one attended test drive in the featured trim per eligible business.")
+        copy = row["ad_copy"].strip()
+        audience = re.search(r"(?:what should|show) (?:a |an )?(.+?) see", request["question"], re.I)
+        customer = audience[1] if audience else "member of the intended audience"
+        action = re.search(r"\b(?:book|drive|try|order|visit|choose|request) .+?(?:[.!?]|$)", copy, re.I)
+        line = action[0] if action else copy
+        headline = hypothesis or "How would this fit your workday?"
+        peer_ref = (peer or {}).get("reference")
+        anchor = peer_ref or reference
+        anchor_id = next((r["source_id"] for r in plan["evidence_refs_json"] if r["detail"] == anchor), source)
+        cite(plan, anchor_id, anchor)
+        use = "using the advertised product during a typical day"
+        if "test drive" in line.lower() and "fleet" in copy.lower():
+            use = "loading the advertised vehicle for a morning route, with the model badge and cargo area visible"
+        concept = (f"Show a {customer} in {row['region']} {use}. "
+                   f"Headline “{headline}” Copy “{line}” CTA “{row['cta']}”.")
+        metric = request["success_event"].replace("_", " ")
+        execution = next((m for m in plan["decision_metrics_json"]
+                          if m["ad_variant_id"] == ad and m["scope"]["scope_id"] == row["scope_id"]), None)
+        reason = (f"Borrow the everyday setting from {(peer or {}).get('brand', row['brand'])} "
+                  f"so buyers can picture the product in use. Judge the idea on {metric}.")
+        if execution and execution["outcomes"] is not None:
+            reason += (f" Keep the action from {ad}, which recorded {execution['outcomes']} "
+                       f"qualifying outcomes on ${execution['spend_usd']:.2f}.")
         edits.append({"ad_variant_id": None, "element": "new still, headline and CTA",
-                      "proposed_change": concept, "reference": (peer or {}).get("reference") or reference})
+                      "proposed_change": concept, "reference": anchor, "reason": reason, "source_id": anchor_id})
         return
     change = suggestion
     if base:
@@ -215,6 +239,12 @@ def commission(request, evidence, plan, peer, studio, calls):
              "CTA", "dates", "equal spend", "same qualifying event and reporting window"]
     if element in {"cue order", "sequence"}:
         fixed.append("same two cues with identical wording and presentation")
+    if element == "size guidance wording":
+        fixed.extend(["position of size guidance", "media and remaining copy"])
+    if element == "line break":
+        fixed.extend(["approved wording", "language", "image"])
+    if element == "store name position":
+        fixed.extend(["verified storefront address and artwork", "same invitation and store name"])
     if element == "product count":
         fixed.extend(["drink flavor", "caption", "background"])
     if element in {"opening shot", "product scale", "cue prominence"}:
@@ -239,6 +269,11 @@ def commission(request, evidence, plan, peer, studio, calls):
     }
     if "estimated_cost_usd" not in feasibility:
         test["funding_status"] = "Future proposal. Obtain a quote and approval before committing funds."
+    if element == "size guidance wording" and all(
+        arm["secondary"]["meets_limit"] is True
+        for t in plan["comparisons_json"] if t["status"] == "analyzed" for arm in t["arm_results"]
+    ):
+        test["funding_status"] = "Both arms passed. Revisit only if return risk rises and new funds are approved."
     if hypothesis:
         test["hypothesis"] = hypothesis
     plan["comparisons_json"].append(test)

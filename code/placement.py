@@ -1,12 +1,14 @@
 """Check signed placement requirements using observed assets, copy and button text.
 
-Track hard format restrictions separately from visual/text evidence. For competing
-variants, rank observed cues against the same current directive. No catalog names,
-asset filenames or ad identifiers are used as evidence for a visual match.
+Track hard format restrictions separately from visual/text evidence. Only an
+independent match to the current directive can clear an individual asset.
+Neither filenames nor ad identifiers establish a visual match.
 """
 
 from collections import defaultdict
 import re
+
+from scenes import NEUTRAL, scene_query, scene_score
 
 
 def media_files(row):
@@ -108,43 +110,166 @@ def requirements(request, evidence):
 
 
 def _visual_terms(frame):
-    """Map observable features to terms that commonly describe placement content."""
-    labels = " ".join(frame["labels"]).replace("_", " ")
-    text = " ".join(frame["text"])
-    tags = words(text + " " + labels)
-    colors = frame.get("colors", {})
-    if colors.get("dark", 0) > .6:
-        tags.update(("black", "dark"))
-    if colors.get("light", 0) > .6:
-        tags.update(("light", "white", "silver"))
-    for color in ("blue", "green", "purple"):
-        if colors.get(color, 0) > .2:
-            tags.add(color)
-    if "screenshot" in labels and re.search(r"payment method|pay with|cardholder", text, re.I):
-        tags.add("checkout")
-    if frame.get("faces", 0) > 1:
-        tags.update(("family", "group", "shared"))
-    elif frame.get("faces"):
-        tags.update(("presenter", "solo", "interview"))
-        if any(term in labels for term in ("luggage", "vehicle", "train")):
-            tags.add("rider")
-    if "tableware" in labels or "table" in labels.split():
-        tags.add("meal")
-    if "computer" in labels:
-        tags.add("laptop")
-    if "wood" in labels:
-        tags.update(("furniture", "dresser"))
-    if "screenshot" in labels and re.search(r"[:.]\d\d\s*[AP]M", text, re.I):
-        tags.update(("time", "trigger"))
-    if "screenshot" in labels and re.search(r"(?:mon|tue|wed|thu|fri|sat|sun)\b", text, re.I):
-        tags.add("weekly")
-    if re.search(r"\$\s*\d+", text):
-        tags.add("price")
-    if re.search(r"\b4 lines?\b", text, re.I):
-        tags.add("four")
-    if frame["text"]:
-        tags.add("headline")
-    return tags
+    """Descriptive tags can select a reference. They never authorize a booking."""
+    content = " ".join(frame["text"] + frame["labels"]).replace("_", " ")
+    return words(content) | {k for k, v in frame.get("colors", {}).items() if v >= .2}
+
+
+def _copy_matches(directive, copy):
+    """Check a named version against its own copy, including exclusions."""
+    positive, negative = approval_clauses(directive)
+    available = words(copy)
+    if not copy or available & negative:
+        return False
+    # Require all words of a name or product and any model number. A hyphenated
+    # first-step instruction may be expressed in several words in the copy.
+    title = re.match(r"(?:[A-Z][\w]+(?:,? |$)){2,}(?:\d+)?", directive)
+    if title:
+        return words(title[0]) <= available and all(
+            value in re.findall(r"\b\d+\b", copy) for value in re.findall(r"\b\d+\b", title[0])
+        )
+    step = re.search(r"first-([\w-]+)", directive, re.I)
+    if step:
+        return words(step[1].replace("-", " ")) <= available and "first" in copy.casefold()
+    key = positive - words("visual text proof without walkthrough explainer availability get")
+    if not key:
+        return False
+    if directive.lower().startswith("first ") and not re.search(r"\bfirst\b", copy, re.I):
+        return False
+    if "holiday" in available:
+        available.add("festive")
+    return len(key & available) >= min(len(key), max(3, (2 * len(key) + 2) // 3))
+
+
+def _scene_frame(directive, query, frames):
+    """Require a strong direct match, or corroboration by a second sensor.
+
+    The margins are screening heuristics in raw logit units.
+    A large margin over generic ad imagery alone is never sufficient.
+    """
+    matches = []
+    caption = re.search(r"with the ([\w-]+) caption", directive, re.I)
+    for path, frame in frames:
+        score = scene_score(path, frame, query)
+        if score is None or score - frame["scene"]["scores"][NEUTRAL] < 4:
+            continue
+        faces, labels = frame.get("faces", 0), frame["labels"]
+        text = " ".join(frame["text"])
+        if caption and not words(caption[1]) <= words(text):
+            continue
+        if "facing" in query and (not faces or ("outdoor" in query and "outdoor" not in labels)):
+            continue
+        if "profile" in query and "people" not in labels:
+            continue
+        if "holding" in query and not faces:
+            continue
+        if "shared" in query and faces < 2:
+            continue
+        if "alone" in query and faces != 1:
+            continue
+        if "dark-red" in query and frame["colors"].get("dark red", 0) < .1:
+            continue
+        if "together" in query:
+            subject = re.search(r"both (\w+)", query)
+            if subject and text.casefold().count(subject[1]) < 2:
+                continue
+        # SigLIP can match packaging without a person. Count, activity and
+        # clothing checks use Vision on that same frame, never a later scene.
+        corroborated = (
+            ("shared" in query or "alone" in query) and "tableware" in labels
+            or "discussion" in query and faces and "clothing" in labels
+            or "holding" in query and faces and "consumer_electronics" in labels
+        )
+        if score >= (-4 if corroborated else 0):
+            # Among frames that already pass, cite a complete, legible caption.
+            rank = (len(text.split()), -len(frame["text"])) if caption else (score,)
+            matches.append((rank, path, frame))
+    if matches:
+        _, name, frame = max(matches, key=lambda x: x[0])
+        return name, frame
+    return None
+
+
+def _screen_match(directive, frame):
+    """Concrete requirements on legible text, prices, timing and color."""
+    lower = directive.casefold()
+    text = " ".join(frame["text"]).casefold()
+    positive, _ = approval_clauses(directive)
+    observed = words(text)
+    quoted = list(re.finditer(r'(?:(no) )?[“"]([^”"]+)[”"]', lower))
+    for quote in quoted:
+        if (quote[2] in text) == bool(quote[1]):
+            return False
+    if any(not q[1] for q in quoted):
+        return True
+    if "price" in positive:
+        if not re.search(r"[$£€₹]\s*\d+", text):
+            return False
+        if "monthly" in lower and not re.search(r"\bmo(?:nth(?:ly)?)?\b", text):
+            return False
+        units = re.search(r"\b(one|two|three|four|five|\d+)[ -](\w+) qualifier", lower)
+        if units:
+            qty = dict(one=1, two=2, three=3, four=4, five=5).get(units[1], units[1])
+            return bool(re.search(rf"\b(?:{qty}|{units[1]}) {units[2]}s?\b", text))
+    if "weekly" in positive:
+        days = re.findall(r"\b(?:mon|tue|wed|thu|fri|sat|sun) \d+\b", text)
+        return len(set(days)) >= 2 and bool(positive & observed)
+    if "pdf" in positive:
+        # The specific edition must be printed on the cover. A general
+        # edition should show its subject and no excluded subtitle.
+        topic = re.search(r"\b([\w-]+) pdf", lower)
+        return bool(topic and words(topic[1]) <= observed)
+    if positive & {"sku", "device"} and positive & {"white", "silver", "light", "dark", "black"}:
+        shade = "light" if positive & {"white", "silver", "light"} else "dark"
+        labels = set(frame["labels"])
+        expected = {"consumer_electronics"} if "device" in positive else {"shoes", "footwear", "clothing"}
+        return bool(labels & expected) and frame["colors"].get(shade, 0) >= .6
+    if "purple" in positive and frame["colors"].get("purple", 0) < .2:
+        return False
+    if "presenter" in positive and not frame.get("faces"):
+        return False
+    if "headline" in positive:
+        headline = re.search(r"written (.+?) headline", lower)
+        return bool(headline and words(headline[1]) & observed)
+    # Legible, literal spans from the directive take precedence over tags.
+    label = re.search(r"\b(?:labeled|legible) (.+?)(?: wrapper|[.,]|$)", lower)
+    if label:
+        return label[1] in text
+    if "search" in positive and "search" not in observed:
+        return False
+    return len(positive & observed) >= 2
+
+
+def _witness(row, directive, frames, compare_copy):
+    """Return the supporting frame(s), or no match. Never compare candidate scores."""
+    lower = directive.casefold()
+    copy = row.get("ad_copy") or ""
+    if "body copy" in lower or "address" in lower:
+        return frames  # Verified separately by language and crop/location checks.
+    if compare_copy:
+        return frames if _copy_matches(directive, copy) else []
+    query = scene_query(directive, row["brand"])
+    if query:
+        match = _scene_frame(directive, query, frames)
+        return [match] if match else []
+    if "needs the caption" in lower:
+        topic = lower.partition("needs the caption")[2].split(".")[0]
+        return frames if "?" in copy and len(words(topic) & words(copy)) >= 2 else []
+    if "gallery" in lower:
+        cards = media_files(row)
+        if len(frames) != len(cards) or any(name != card for (name, _), card in zip(frames, cards)):
+            return []
+        if not any(f["faces"] and f["colors"].get("dark red", 0) >= .1 for _, f in frames[1:]):
+            return []
+    if "headline" in lower and "caption" in lower:
+        caption = re.search(r"([\w-]+) caption", lower)
+        if caption and not words(caption[1]) <= words(copy):
+            return []
+    matches = [(name, f) for name, f in frames if _screen_match(directive, f)]
+    if re.search(r"\b(?:choice|selector)\b", lower):
+        if not any(re.search(r"\b\d{1,2}:\d{2}", " ".join(f["text"])) for _, f in matches):
+            return []
+    return matches
 
 
 def _format_mismatch(row, directive, frames):
@@ -152,6 +277,8 @@ def _format_mismatch(row, directive, frames):
     names = media_files(row)
     lower = directive.lower()
     copy = row.get("ad_copy") or ""
+    if lower.endswith(" still") and not (len(names) == 1 and not names[0].lower().endswith(".mp4")):
+        return "Still image required."
     if "caption-only" in lower and names:
         return "This placement excludes attachments."
     if "exactly one image" in lower and len(names) != 1:
@@ -186,7 +313,20 @@ def _format_mismatch(row, directive, frames):
 def _describe(frame, positive):
     text = frame["text"]
     # Show the lines most closely tied to the request, in their reading order.
-    best = sorted(range(len(text)), key=lambda i: -len(words(text[i]) & positive))[:4]
+    def priority(i):
+        line = text[i]
+        if "price" in positive and re.search(r"[$£€₹]|\bmo(?:nth(?:ly)?)?\b|\d+ lines?\b", line, re.I):
+            return 2
+        if "weekly" in positive and re.search(r"\b(?:mon|tue|wed|thu|fri|sat|sun) \d+\b", line, re.I):
+            return 2
+        return len(words(line) & positive)
+
+    limit = 5 if "price" in positive else 4
+    best = sorted(range(len(text)), key=lambda i: -priority(i))[:limit]
+    if "weekly" in positive:
+        best = best[:2] + [i for i in range(len(text)) if words(text[i]) & positive][:2]
+        best += [i for i in range(len(text)) if re.search(r"\d+[ap]?-\d+[ap]", text[i])][:1]
+        best = set(best)
     fragments = [text[i][:90] for i in sorted(best)]
     detail = []
     if fragments:
@@ -201,10 +341,8 @@ def _describe(frame, positive):
     return ". ".join(detail)
 
 
-def _best_frame(row, frames, directive, positive, negative):
+def _best_frame(frames, positive, negative):
     """Prefer a legible match in the served cut over incidental fine print."""
-    profile = "side" in positive and "side" not in negative
-    bounds = window(row)
 
     def relevance(pair):
         frame = pair[1]
@@ -215,12 +353,6 @@ def _best_frame(row, frames, directive, positive, negative):
                     if key in positive and key + "_sky" not in frame["labels"])
         headline = max((len(words(line) & positive) / max(1, len(words(line)))
                         for line in frame["text"]), default=0)
-        if profile and bounds:
-            # Prominent profiles are less likely to generate frontal face boxes.
-            # Prefer a central shot, avoiding the cuts at the window edges.
-            overlap += int(not frame.get("faces") and "people" in tags)
-            center = sum(bounds) / 2
-            return overlap + color, -abs(frame["seconds"] - center)
         return overlap + color, headline, len(words(" ".join(frame["text"])) & positive)
 
     name, frame = max(frames, key=relevance)
@@ -241,10 +373,17 @@ def _observe(row, directive, question, inspected, compare_copy):
     if "body copy" in directive.lower():
         score = int(not mismatch)
         if row.get("language"):
-            reference += f". Audience language setting {row['language']}. CTA “{cta}”."
+            reference = reference.rstrip(".") + f". Audience language setting {row['language']}. CTA “{cta}”."
 
     if "caption-only" in directive.lower() and not frames and copy:
         score = 1
+    verified = True
+    if directive and not frames and "body copy" not in directive.lower():
+        if "caption-only" in directive.lower():
+            phrase = re.search(r"show the (.+?) promise", directive, re.I)
+            verified = bool(copy and phrase and words(phrase[1]) <= words(copy))
+        else:
+            verified = not media_files(row) and _copy_matches(directive, copy)
     millis = None
     if frames and "body copy" not in directive.lower():
         if re.search(r"(?:opening|first) second\b|opening shot", directive, re.I):
@@ -253,7 +392,9 @@ def _observe(row, directive, question, inspected, compare_copy):
             if not frames:
                 mismatch = "Opening second unavailable."
         if frames:
-            name, frame, weight = _best_frame(row, frames, directive, positive, negative)
+            matches = _witness(row, directive, frames, compare_copy) if directive and not mismatch else frames
+            verified = bool(matches)
+            name, frame, weight = _best_frame(matches or frames, positive, negative)
             score += weight
             reference = name
             if frame["seconds"] is not None:
@@ -263,6 +404,14 @@ def _observe(row, directive, question, inspected, compare_copy):
                 if bounds:
                     reference += f" (served {timestamp(bounds[0])}–{timestamp(bounds[1])})"
             reference += ". " + _describe(frame, positive)
+            query = scene_query(directive, row["brand"]) if directive else ""
+            if query and verified and not mismatch:
+                reference += f". The scene model matched “{query.rstrip('.')}”"
+            if verified and not mismatch and re.search(r"\b(?:choice|selector)\b", directive, re.I):
+                selector = next((f for _, f in matches if re.search(r"\b\d{1,2}:\d{2}", " ".join(f["text"]))), None)
+                if selector and selector["seconds"] is not None:
+                    times = " / ".join(line for line in selector["text"] if re.search(r"\d+:\d+", line))
+                    reference += f". Time choices at {timestamp(selector['seconds'])} include “{times}”"
             if len(media_files(row)) > 1:
                 cards = media_files(row)
                 reference += f". Card {cards.index(name) + 1} of {len(cards)}"
@@ -283,6 +432,8 @@ def _observe(row, directive, question, inspected, compare_copy):
     if "address" in directive.lower() and frames:
         address = [line for line in frame["text"]
                    if re.search(r"\d{5,6}\b|\b(?:plot|road|street|avenue|block)\b", line, re.I)]
+        if not address:
+            verified = False
         if address:
             reference += ". Visible address “" + " / ".join(address) + "”"
             if not crop and row.get("region") and row["region"].lower() not in " ".join(address).lower():
@@ -294,9 +445,16 @@ def _observe(row, directive, question, inspected, compare_copy):
             reference += f". Crop to the top {crop[1]}% to exclude “{' / '.join(excluded)}”"
         else:
             mismatch = "The crop could not be verified against the artwork."
+    if mismatch and "could not be verified" not in mismatch and "unavailable" not in mismatch:
+        status = "excluded"
+    elif not verified or mismatch:
+        status = "unverified"
+        mismatch = mismatch or "Required cue not verified. " + directive
+    else:
+        status = "cleared"
     return {
         "source_id": name, "timestamp_ms": millis, "reference": reference, "reason": mismatch or directive,
-        "allowed": not mismatch, "score": score,
+        "allowed": status == "cleared", "score": score, "status": status,
     }
 
 
@@ -304,7 +462,6 @@ def prepare_creative(request, evidence, inspected):
     """Attach observations and apply the current placement clearance before planning."""
     generic, directives = requirements(request, evidence)
     observations = {}
-    groups = defaultdict(list)
     media = defaultdict(list)
     approvals = {}
     for row in evidence["deliveries"] + evidence.get("peer_deliveries", []):
@@ -318,14 +475,7 @@ def prepare_creative(request, evidence, inspected):
             observed["reference"] += f". Peer copy “{row['ad_copy']}”"
         observations[key] = observed
         if directive:
-            groups[directive].append(observed)
             approvals[key] = observed
-    for directive, candidates in groups.items():
-        highest = max((x["score"] for x in candidates if x["allowed"]), default=0)
-        for item in candidates:
-            if item["allowed"] and (item["score"] < highest or highest <= 0):
-                item["allowed"] = False
-                item["reason"] = "No matching approval established. " + directive
     evidence["creative_observations"] = observations
     evidence["creative_eligibility"] = approvals
     evidence["media"] = dict(media)

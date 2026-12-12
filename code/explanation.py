@@ -180,7 +180,7 @@ def allocation_context(request, evidence, placements, funded):
             note += f" The open alternative {other.ad} in {other.market} yielded {primary_result(other)}."
         return note
     if "placement approval requires" in question:
-        return ("Keep the cleared version intact for this booking. The records do not isolate the suggested "
+        return ("The records do not isolate the suggested "
                 "edit. Obtain clearance and compare it against the same version before changing the rollout.")
     conditional = re.search(r"test for (ad_\d+) only if .*?settled count of zero", question)
     if conditional:
@@ -309,12 +309,48 @@ def alternatives(request, evidence, placements, funded):
                 notes.append(note)
         elif item.room(budget, 0) == 0:
             notes.append(f"{item.ad} in {item.market} has no signed capacity despite {primary_result(item)}.")
-        elif (funded and not evidence["comparisons"] and "fixed booking options" not in question
+        elif (funded and not evidence["comparisons"] and not evidence["requirements"].get("fixed_options")
               and "which breakdown" not in question):
             notes.append(f"The alternative {item.ad} yields {primary_result(item)}.")
     if closed:
         notes.insert(0, "No room remains in " + ", ".join(sorted(closed)) + ".")
     return [*pending.values(), *notes][:3]
+
+
+def balance_reason(rules, funded, remaining):
+    """Explain the binding rollout constraints without charging any proposed test."""
+    keep = f"Keep ${remaining:.2f} unallocated"
+    if not funded:
+        return f"{keep} until a placement clears all rollout conditions."
+    if rules.get("fixed_options"):
+        return f"{keep}. Spending more requires a revised booking menu because the prices are fixed."
+    if any("projection" in item.metric for item in funded):
+        return f"{keep}. The signed terms allow one whole block at its quoted price."
+    shared = rules.get("shared_cap_usd")
+    if shared is not None and sum(p.amount for p in funded if p.ad in rules["shared_ads"]) == money(shared):
+        return f"{keep} unless the client lifts the shared ${shared:g} cap or clears another placement."
+
+    ceilings = []
+    for item in funded:
+        scope_cap = item.rows[0]["scope_cap"]
+        used = sum(p.amount for p in funded if p.scope == item.scope)
+        if scope_cap is not None and used == money(scope_cap):
+            ceilings.append(f"${scope_cap:g} for the {item.market} scope")
+        if item.limit:
+            ad_cap = item.limit["max_spend_usd"]
+            if ad_cap is not None and item.amount == money(ad_cap):
+                ceilings.append(f"${ad_cap:g} for {item.ad} in {item.market}")
+            capacity = item.limit["remaining_capacity"]
+            if capacity is not None and item.metric["outcomes"]:
+                room = money(item.metric["spend_usd"]) * capacity / item.metric["outcomes"]
+                if item.amount <= room < item.amount + money("0.01"):
+                    ceilings.append(f"{capacity} outcomes for {item.ad} in {item.market}")
+    if ceilings:
+        limits = list(dict.fromkeys(ceilings))
+        label = "limit" if len(limits) == 1 else "limits"
+        detail = limits[0] if len(limits) == 1 else ", ".join(limits[:-1]) + " and " + limits[-1]
+        return f"{keep} pending new capacity. The rollout reaches the approved {label} of {detail}."
+    return f"{keep} until more eligible inventory or evidence becomes available."
 
 
 def rationale(request, evidence, placements, remaining, decision):
@@ -325,7 +361,7 @@ def rationale(request, evidence, placements, remaining, decision):
         lines.append(f"Require {rules['minimum_outcomes']} confirmed outcomes before scaling.")
     if rules["zero_misroutes"]:
         lines.append("The first-attempt floor and zero live-mode misroutes must both hold.")
-    if "signed seven-day reconciliation" in request["question"].lower():
+    if rules.get("signed_reconciliation"):
         lines.append("Use the latest signed seven-day household counts. The rolling 14-day total includes duplicates.")
     for item in funded:
         secondary = item.metric["secondary"]
@@ -342,7 +378,7 @@ def rationale(request, evidence, placements, remaining, decision):
     if not funded:
         lines.append("Hold the rollout." if remaining else "The rollout budget is already assigned.")
     if remaining:
-        lines.append(f"Keep ${remaining:.2f} unallocated until more eligible inventory or evidence becomes available.")
+        lines.append(balance_reason(rules, funded, remaining))
 
     for item in funded:
         clearance = evidence.get("creative_eligibility", {}).get(item.rows[0]["delivery_id"])

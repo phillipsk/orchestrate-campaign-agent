@@ -2,7 +2,7 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
-from math import ceil
+from math import ceil, sqrt
 import calendar
 import re
 
@@ -64,9 +64,12 @@ def signed_slots(note, start, deadline, balance):
         if not details:
             continue
         need, daily, available = details
+        if need <= 0:
+            raise ValueError("Each arm needs a positive minimum enrollment")
         days = ceil(need / daily) if daily else None
         result = start + timedelta(days=days + review_days) if days else None
         slot = dict(price, name=name, required_per_arm=need, daily_per_arm=daily,
+                    approximate_mde_pp=round(100 * (1.96 + 0.84) * sqrt(0.5 / need), 1),
                     available_per_arm=available, fits_inventory=available >= need and daily > 0,
                     start_date=start.isoformat(), delivery_days=days, review_days=review_days,
                     result_date=result.isoformat() if result else None,
@@ -117,18 +120,28 @@ def trial_conclusion(fields):
             shortfall = slot["required_per_arm"] - slot["available_per_arm"]
             days = slot["delivery_days"]
             outcome = (f"{slot['name']} costs ${slot['estimated_cost_usd']:g} for both arms and needs "
-                       f"{slot['required_per_arm']} per arm. From {slot['start_date']}, allow "
-                       f"{days} day{'s' if days != 1 else ''} for delivery and {slot['review_days']} "
-                       f"for review. Earliest result at full enrollment is {slot['result_date']}.")
+                       f"{slot['required_per_arm']} per arm.")
+            if days:
+                outcome += (f" From {slot['start_date']}, allow {days} day{'s' if days != 1 else ''} "
+                            f"for delivery and {slot['review_days']} for review. "
+                            f"Earliest result at full enrollment is {slot['result_date']}.")
+            else:
+                outcome += " Daily enrollment is unavailable. Secure a delivery slot before setting a result date."
             if shortfall > 0:
                 outcome += f" Add {shortfall} unique eligible participants per arm."
-            if not slot.get("fits_deadline", True):
+            if days and not slot.get("fits_deadline", True):
                 outcome += f" This misses {slot['deadline']}. Move the review or start earlier."
             if not slot["fits_budget"]:
                 outcome += f" The remaining ${balance:g} falls short."
             parts.append(outcome)
         selection = fields["selected_slot"]
         parts.append(f"Choose {selection}." if selection else "Defer the test under the current terms.")
+        parts.append(
+            f"At {fields['required_per_arm']} per arm, the illustrative minimum detectable difference "
+            f"is about {fields['approximate_mde_pp']:.1f} percentage points for a binary response "
+            "(50% baseline, two-sided 5% level, 80% power, normal approximation). "
+            "Treat this as a pilot. Recheck power at the actual baseline before scaling."
+        )
         return " ".join(parts)
     gap = round(balance - cost, 2)
     note = f"${gap:g} spare" if gap >= 0 else f"${-gap:g} short"

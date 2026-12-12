@@ -67,8 +67,14 @@ def draft_supported(text, row, evidence):
 
 
 def follows_order(question, treatment):
-    """Check both sides of an explicit ordering request, including a reversed 'before'."""
+    """Recognize requested sequencing, including an explicit leading cue."""
+    if re.search(r"(?:leading with compatibility|phone model before picking a colour)", question, re.I):
+        return bool(re.search(r"(?:phone[ -]model|compatibility)[^.]*\bbefore\b[^.]*\bcolou?r\b",
+                              treatment, re.I))
     draft = re.search(r"""draft creative question is [‘“"'](.+?)[’”"']""", question, re.I)
+    if draft and re.search(r"\b(?:store|parlour|location) name first\b", draft[1], re.I):
+        return bool(re.search(r"\b(?:store|parlour|location) name (?:first|before [^.]*invitation)\b",
+                              treatment, re.I))
     if not draft or not re.search(r"\bbefore\b", draft[1], re.I):
         return True
 

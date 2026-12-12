@@ -1,6 +1,7 @@
 """Reconstruct completed experiments from assigned deliveries and their observed payloads."""
 
 from collections import defaultdict
+from math import exp, sqrt
 import re
 
 
@@ -39,7 +40,9 @@ def audit_arm(arm, rows, assignment, request, measure):
         "overlap", "repeat shoppers", "unlinked roster", "unlinked accounts",
         "never used the first", "no cross-list", "replenished", "duplicate assignments",
     ))
-    if len(rows) == 1 or not (split or overlap):
+    distinct = re.search(r"\b(disjoint|mutually exclusive|passed deduplication|distinct eligible keys)\b", evidence)
+    assigned_batches = "randomized share" in evidence and "assigned treatment has multiple deliveries" in evidence
+    if len(rows) == 1 or ((distinct or assigned_batches) and not (split or overlap)):
         return dict(measure(rows, request), arm_id=arm, pooled=len(rows) > 1)
     # Do not manufacture a combined rate for subjects who may appear more than once.
     strata = [measure([row], request) for row in rows]
@@ -53,16 +56,28 @@ def audit_arm(arm, rows, assignment, request, measure):
     }
 
 
-def translation(rows):
-    """Read the alphabet of each caption separately from the audience setting."""
+def precision_note(a, b):
+    """Descriptive log-rate ratio under independent Poisson counts and fixed spend."""
+    if any((s["outcomes"] or 0) < 10 or s["spend_usd"] <= 0 or
+           s["primary"]["status"] != "confirmed" for s in (a, b)):
+        return ""
+    ratio = (b["outcomes"] / b["spend_usd"]) / (a["outcomes"] / a["spend_usd"])
+    factor = exp(1.96 * sqrt(1 / a["outcomes"] + 1 / b["outcomes"]))
+    lo, hi = ratio / factor, ratio * factor
+    caveat = " Equal efficiency remains plausible." if lo <= 1 <= hi else ""
+    return (f"Outcomes per dollar, {b['arm_id']} vs {a['arm_id']}, ratio {ratio:.2f} "
+            f"(approximate 95% interval {lo:.2f}–{hi:.2f} under independent Poisson counts).{caveat}")
+
+
+def translation(rows, design=""):
+    """Use script evidence and the experiment description separately from audience language."""
     def label(row):
         copy = row["ad_copy"] or ""
         if re.search(r"[\u0c00-\u0c7f]", copy):
             return "Telugu"
         if re.search(r"[\u0900-\u097f]", copy):
-            # The supplied Nashik and Parbhani captions are Marathi. Elsewhere
-            # the Devanagari script alone would not establish the language.
-            return "Marathi" if row["region"] in {"Nashik", "Parbhani"} else "Devanagari"
+            documented = re.search(r"\blanguage from \w+ to (Marathi|Hindi|Nepali)\b", design, re.I)
+            return documented[1].title() if documented else "Devanagari script"
         return "English" if re.search(r"[a-zA-Z]", copy) else None
 
     captions = list(dict.fromkeys(map(label, rows)))
@@ -79,8 +94,8 @@ def describe_changes(rows, design):
                        ("region", "market"), ("platform", "platform"), ("channel", "placement")]:
         values = list(dict.fromkeys(row[key] or "none" for row in rows))
         if len(values) > 1:
-            if key == "ad_copy" and translation(rows):
-                label = f"caption language ({translation(rows)})"
+            if key == "ad_copy" and translation(rows, design):
+                label = f"caption language ({translation(rows, design)})"
             elif key == "ad_copy":
                 openings = [re.split(r"(?<=[.!?])\s+|\n", item.strip(), maxsplit=1)[0] for item in values]
                 if len(set(openings)) == len(values):
@@ -92,6 +107,9 @@ def describe_changes(rows, design):
             varied.append(label)
         elif values[0] != "none":
             fixed.append(label)
+    for key, label in (("country", "country"), ("age_band", "age band"), ("device", "device"), ("os", "OS")):
+        if len({row[key] for row in rows}) > 1:
+            varied.append(label)
     windows = []
     for row in rows:
         if row["segments"]:
@@ -100,9 +118,10 @@ def describe_changes(rows, design):
             windows.append((start, end))
     if len(set(windows)) > 1:
         varied.append("served playback window")
-    if "composition and featured flavor" in design:
+    components = re.search(r"changed in both ([^.]+?) and ([^.]+)\.", design)
+    if components and "creative asset" in varied:
         varied = [v for v in varied if v != "creative asset"]
-        varied.extend(["composition", "featured flavor"])
+        varied.extend(components.groups())
     if "different advertised" in design or "destination changed" in design:
         varied.append("edition and destination")
     if not varied:
@@ -126,7 +145,7 @@ def analyze_comparisons(request, evidence, measure):
         stats, notes = [], []
         for arm, assigned in arms.items():
             rows = [lookup[r["delivery_id"]] for r in assigned]
-            audit = " ".join(item["assignment_method"] for item in assigned)
+            audit = " ".join(f"{item['assignment_method']} {item['held_fixed']}" for item in assigned)
             stat = audit_arm(arm, rows, audit, request, measure)
             stats.append(stat)
             if "strata" in stat:
@@ -144,23 +163,30 @@ def analyze_comparisons(request, evidence, measure):
             notes.append("Wait for the cohort reports before declaring a winner.")
             support = "incomplete"
         else:
+            randomized = all(
+                re.search(r"\b(?:at random|randomized|randomization)\b", r["assignment_method"], re.I)
+                and not re.search(r"\b(?:not|never|non)[ -]random", r["assignment_method"], re.I)
+                for r in records
+            )
             if any(s["pooled"] for s in stats):
                 notes.append(f"Combined disjoint deliveries by adding dollars and counts. {assignment}")
+            if not randomized:
+                notes.append("The records do not establish random assignment. Treat this comparison as descriptive.")
             support = "whole ad" if len(varied) > 1 else "single change"
             if len(varied) > 1:
                 notes.append("Compare the complete variants. Several attributes moved together, so individual effects remain unknown.")
             else:
                 notes.append(f"The observed difference concerns {varied[0]} within this audience.")
-            language = translation(deliveries)
+            language = translation(deliveries, " ".join(r["changed_element"] for r in records))
             if language:
                 settings = ", ".join(dict.fromkeys(d["language"] for d in deliveries))
                 notes.append(f"The caption changed from {language} with audience setting {settings}.")
-                if len(varied) == 1:
+                if len(varied) == 1 and randomized:
                     notes.append(f"The comparison isolates this translation with the same "
                                  f"“{deliveries[0]['cta']}” button and original artwork in the tested cohort.")
                     if "store address" in request["question"].lower():
                         notes.append("The historical test measured the full storefront image. A crop remains untested.")
-                else:
+                elif len(varied) > 1:
                     buttons = " to ".join(dict.fromkeys(d["cta"] for d in deliveries))
                     notes.append(f"The combined result includes the button change from {buttons}. "
                                  "Translation alone cannot be credited for that difference.")
@@ -176,6 +202,8 @@ def analyze_comparisons(request, evidence, measure):
             if None not in (a["outcomes"], b["outcomes"]) and abs(a["spend_usd"]-b["spend_usd"]) < 0.005:
                 delta = b["outcomes"] - a["outcomes"]
                 notes.append(f"At equal spend the change from {a['arm_id']} to {b['arm_id']} was {delta:+d} outcomes.")
+            if note := precision_note(a, b):
+                notes.append(note)
         results.append({
             "comparison_id": test, "status": "analyzed", "arms": list(arms),
             "varied": varied, "held_fixed": fixed, "arm_results": stats,
@@ -184,10 +212,10 @@ def analyze_comparisons(request, evidence, measure):
     return results
 
 
-def cite(plan, source, detail):
+def cite(plan, source, detail, **attributes):
     refs = plan["evidence_refs_json"]
     if source and not any(ref["source_id"] == source and ref["detail"] == detail for ref in refs):
-        refs.append({"source_id": source, "detail": detail})
+        refs.append({"source_id": source, "detail": detail, **attributes})
 
 
 def add_experiment_context(evidence, plan):
@@ -230,7 +258,9 @@ def peer_context(request, evidence, plan):
     outcome = peer["outcome"]
     same_event = outcome and outcome["event"] == request["success_event"]
     matched = [d for d in evidence["deliveries"] if d["eligible"] and all(
-        d[k] == peer[k] for k in ("country", "region", "audience", "platform", "channel", "language")
+        d[k] == peer[k] for k in (
+            "country", "region", "audience", "platform", "channel", "language", "age_band", "device", "os"
+        )
     )]
     def engagement(row):
         return next((report for report in reversed(row["funnel"])
@@ -241,7 +271,7 @@ def peer_context(request, evidence, plan):
     if cited and peer["delivery_id"] not in cited:
         reason = (f"{', '.join(sorted(cited))} belongs to the client. "
                   f"Treat the named peer separately. {reason}")
-    comparable = False
+    benchmark_use = "idea"
     if signal and peer["impressions"] and signal["count"] is not None:
         unit = signal["event"].replace("_", " ")
         rate = 100 * signal["count"] / peer["impressions"]
@@ -251,24 +281,28 @@ def peer_context(request, evidence, plan):
         cite(plan, signal["report_id"], reason)
         for client in matched:
             report = engagement(client)
-            if report and report["event"] == signal["event"] and label and report["measurement_definition"] == label:
-                comparable = True
+            if (report and report["event"] == signal["event"] and report["count"] is not None
+                    and client["impressions"] and label and report["measurement_definition"] == label
+                    and not re.search(r"\b(?:partial|incomplete)\b", label, re.I)):
+                benchmark_use = "descriptive"
+                client_rate = 100 * report["count"] / client["impressions"]
+                reason += (f" Compare this descriptively with {client['delivery_id']} at "
+                           f"{report['count']}/{client['impressions']} ({client_rate:.2f}%) "
+                           "over the same window. Set goals from client results.")
                 cite(plan, report["report_id"], f"Same engagement definition and dates. {label}")
                 break
-        if comparable:
-            reason += f" This aligns with the client window for a descriptive {unit} comparison."
-        else:
+        if benchmark_use == "idea" and matched:
             reason += " The event or window differs from the client extract. Avoid using this rate as a target."
     if outcome:
         reason += f" Its outcome was {outcome['event'].replace('_', ' ')}."
         cite(plan, outcome["report_id"], outcome["measurement_definition"] or outcome["event"])
-    if not same_event:
+    if same_event:
+        reason += " Matching event labels across brands do not establish equivalent customers or acquisition costs."
+    else:
         reason += " Different qualifying events rule out transferring the acquisition cost."
     if not matched:
-        reason += " Audience or placement differs. Borrow only the creative idea."
-    elif same_event and comparable:
-        reason += " Use that aligned rate as a reference. Client outcomes determine spend."
-    cite(plan, peer["delivery_id"], reason)
+        reason += " Audience or placement differs. Borrow only the creative idea. Avoid setting a peer-based target."
+    cite(plan, peer["delivery_id"], reason, benchmark_use=benchmark_use)
     if reference:
         cite(plan, observation["source_id"] if observation else peer["ad_id"], reference)
     plan["rationale"] += " " + reason

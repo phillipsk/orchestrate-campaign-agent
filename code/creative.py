@@ -78,6 +78,8 @@ def inspect_media(dataset, media_paths, pairs=()):
             for frame, data in inspected.items():
                 name, stamp = frames[frame]
                 results[name].append({"seconds": stamp, **data})
+            from scenes import observe_scenes
+            observe_scenes(results, frames, pairs)
     for observations in results.values():
         observations.sort(key=lambda row: row["seconds"] if row["seconds"] is not None else -1)
     return dict(results)
@@ -141,67 +143,81 @@ def _edit(question, row, observed, gated):
 
 
 def _peer_hypothesis(peer, row, inspected):
-    """Transfer one presentation technique. Use only the client's offer and audience."""
+    """Quote a distinctive peer cue and vary only the way the client's offer is presented."""
     copy = peer["ad_copy"] or ""
-    brand = peer["brand"]
     client = row["brand"]
-    frames = [frame for _, frame in served_frames(peer, inspected)]
-    headline = " ".join(line for frame in frames for line in frame["text"][:2])
-    tags = {tag.replace("_", " ") for frame in frames for tag in frame["labels"]}
-    if re.search(r"delivery|shipping", copy, re.I) and re.search(r"discount|% off", copy, re.I):
-        return (
-            "delivery message",
-            "Lead with a request to check local delivery eligibility. Keep all current offer terms.",
-            f"{brand} bundles a delivery benefit with a discount. Isolate the delivery cue without matching its incentive.",
-        )
-    if re.search(r"gift|Christmas|holiday", copy, re.I):
-        return (
-            "occasion framing",
-            "Lead with the holiday occasion in the headline while retaining the product and conditions.",
-            f"{brand} frames the product around the recipient. Test whether a gift context qualifies interest.",
-        )
-    if re.search(r"tested|reviewer|demonstration", copy, re.I):
-        return (
-            "product demonstration",
-            "Lead with a close-up of the advertised product in use instead of a wide lifestyle shot.",
-            f"{brand} uses a demonstration claim. Show the client's product in use without importing an endorsement.",
-        )
-    if re.search(r"eligible|participating|exclusions", copy + " " + headline, re.I):
-        cue = "size availability" if "size" in (row["ad_copy"] or "").lower() else "eligibility"
-        return (
-            "eligibility cue",
-            f"Move the {client} {cue} check to the headline, keeping the same offer.",
-            f"{brand} qualifies availability in its copy. Make the client's own qualification visible earlier.",
-        )
-    if "drinking glass" in tags or "cup" in tags:
-        return (
-            "product framing",
-            f"Use a tighter crop around the existing {client} drink. Keep its original presentation and offer.",
-            f"{brand} makes the drink a visual anchor. Test its prominence with the client's own product.",
-        )
-    if re.search(r"set ?up|start|workflow", copy, re.I):
-        return (
-            "headline structure",
-            "Break the existing headline into two short clauses covering the first action and the intended result.",
-            f"{brand} pairs setup and payoff. The same structure could clarify the client's first step.",
-        )
-    if headline:
-        return (
-            "on-screen emphasis",
-            "Increase the contrast of the current on-screen headline against its background.",
-            f"{brand} foregrounds “{headline[:60]}”. Test the visibility of the client's existing message.",
-        )
-    return (
-        "opening copy",
-        "Move the qualifying action into the first sentence, preserving the existing CTA and terms.",
-        f"{brand} opens with “{copy.split('.')[0][:72]}”. Compare which action the client should highlight first.",
+    headlines = [" ".join(frame["text"]) for _, frame in served_frames(peer, inspected)]
+    control = [row["ad_copy"] or "", *(" ".join(f["text"]) for _, f in served_frames(row, inspected))]
+    original = " ".join(control).casefold()
+    # Prefer a visible cue. Each rule specifies the evidence needed for its treatment.
+    options = (
+        (r"(?:shipped|delivered) [^.!?]{0,35}\b(?:door|home|doorstep)\b", "fulfillment explanation",
+         "Open with what happens after confirmation. Preserve the existing fulfillment conditions.",
+         "Explain the next step without promising home delivery."),
+        (r"(?:valid (?:at|in) )?(?:participating|selected) (?:stores|retailers|locations)[^.]*", "availability wording",
+         f"Put the existing {client} availability condition in the opening line. Keep its scope unchanged.",
+         "Surface the client's own availability condition without importing a store promotion."),
+        (r"free delivery", "delivery message",
+         "Lead with a request to check local delivery eligibility. Keep all current offer terms.",
+         "Separate delivery from the peer's other incentives and avoid promising a waiver."),
+        (r"\b(?:clear\w*|quality) (?:calls|[^.]{1,40}for calls)\b", "product demonstration",
+         "Open on the existing product in use during a call. Keep all product claims unchanged.",
+         "Demonstrate a use case without borrowing an endorsement or a superiority claim."),
+        (r"\b(?:clock in|start (?:work|your shift)|workday)\b(?:, \w+ \w+)?", "workday framing",
+         "Show the same product at the start of a work shift. Retain the current model and booking terms.",
+         "Place the product in a work routine without transferring incentives."),
+        (r"(?:easy to |quick to )?set up.{0,12}ready to \w+", "headline structure",
+         "Break the existing headline into two short clauses covering the first action and the intended result.",
+         "Connect setup to the payoff using the client's own wording."),
+        (r"holiday \w+|when you give [^,]+", "occasion framing",
+         "Lead with the gift occasion in the headline, retaining the product and conditions.",
+         "Frame the purchase around the recipient."),
+        (r"\b(?:morning|breakfast) \w+", "occasion framing",
+         "Frame the existing pickup as a morning routine in the first line. Keep the same menu and terms.",
+         "Borrow a time-of-day cue without importing the bundle."),
+        (r"\b(?:double|triple|two|three) \w+ \w+", "product framing",
+         f"Group the existing {client} choices in one view. Keep the same flavors and offer.",
+         "Use the range of choices as the focal point."),
+        (r"\b(?:now|you're|it) (?:glow|shine|light)\w*(?: with \w+)?", "on-screen emphasis",
+         "Increase contrast on the existing feature label against its background.",
+         "Make the feature easier to notice with a single visual treatment."),
     )
+    for pattern, element, change, reason in options:
+        for text in [*headlines, copy]:
+            matched = re.search(pattern, text, re.I)
+            if matched and matched[0].casefold() not in original:
+                quote = matched[0].strip()
+                return element, change, f"{peer['brand']} uses “{quote}”. {reason}", quote
+    return None
 
 
 def propose_creative(request, evidence, result, inspected):
     """Pick a grounded creative reference even when today's rollout is on hold."""
     question = request["question"]
     approved = evidence["creative_eligibility"]
+    # Separate a signed crop/lock from an apparent location conflict in a
+    # caption-led brief. A booking recommendation never grants production rights.
+    funded = {(a["scope"]["scope_id"], a["ad_variant_id"]) for a in result["allocations_json"]}
+    warnings = {}
+    for client in evidence["deliveries"]:
+        if (client["scope_id"], client["ad_id"]) not in funded:
+            continue
+        region = client["region"]
+        if not region or region.casefold() not in (client["ad_copy"] or "").casefold():
+            continue
+        if "address" in approved.get(client["delivery_id"], {}).get("reason", "").casefold():
+            continue
+        for path, frame in served_frames(client, inspected):
+            address = next((line for line in frame["text"]
+                            if line.count(",") >= 2 and re.search(r"\b\d{5,6}\b", line)), None)
+            if not address or region.casefold() in " ".join(frame["text"]).casefold():
+                continue
+            note = (f"The {region} caption needs a location check. The image reads “{address}”. "
+                    "Confirm the address with the local team before release. No crop is assumed.")
+            warnings[client["delivery_id"]] = note
+            result["rationale"] += " " + note
+            cite(result, path, note)
+            break
     trial = test_requested(request, evidence, result)
     repeat = "apply the proposed creative edit" in question.lower()
     if not (approved or trial or repeat):
@@ -212,7 +228,6 @@ def propose_creative(request, evidence, result, inspected):
         candidates = [d for d in evidence["deliveries"] if d["eligible"]]
         if not candidates:
             return
-        funded = {(item["scope"]["scope_id"], item["ad_variant_id"]) for item in result["allocations_json"]}
         row = max(candidates, key=lambda d: (
             (d["scope_id"], d["ad_id"]) in funded,
             observations[d["delivery_id"]]["allowed"],
@@ -237,10 +252,21 @@ def propose_creative(request, evidence, result, inspected):
         observed.update(source_id=row["ad_id"], timestamp_ms=None, reference=row["ad_copy"])
     if not observed["reference"]:
         return
+    if row["delivery_id"] in approved:
+        reason = ("Matches the current creative restriction." if observed["allowed"]
+                  else "The supplied placement lacks verified clearance.")
+    elif edit[0] == "opening shot":
+        reason = "Playback evidence identifies a moment to test. Only settled qualifying outcomes justify a switch."
+    else:
+        goal = request["success_event"].replace("_", " ")
+        reason = f"Use the existing {row['brand']} execution as the control and measure {goal}."
     recommendation = {
         "ad_variant_id": row["ad_id"], "delivery_id": row["delivery_id"],
+        "source_id": observed["source_id"], "reason": reason,
         "element": edit[0], "proposed_change": edit[1], "reference": observed["reference"],
     }
+    if row["delivery_id"] in warnings:
+        recommendation["reason"] = warnings[row["delivery_id"]]
     if observed["timestamp_ms"] is not None:
         recommendation["timestamp_ms"] = observed["timestamp_ms"]
     result["creative_recommendations_json"].append(recommendation)
@@ -252,10 +278,12 @@ def propose_creative(request, evidence, result, inspected):
         clue = observations[peer["delivery_id"]]
         if clue["reference"]:
             recommendation["peer_reference"] = clue["reference"]
-            element, change, inspiration = _peer_hypothesis(peer, row, inspected)
-            if "delivery-message" not in question.lower():
-                recommendation.update(element=element, proposed_change=change, peer_inspiration=inspiration)
+            idea = _peer_hypothesis(peer, row, inspected)
+            if idea:
+                element, change, inspiration, quote = idea
+                recommendation.update(element=element, proposed_change=change, peer_inspiration=inspiration,
+                                      peer_quote=quote, peer_delivery_id=peer["delivery_id"], reason=inspiration)
+                cite(result, peer["delivery_id"], inspiration)
             cite(result, clue["source_id"], clue["reference"])
-            cite(result, peer["delivery_id"], inspiration)
             if peer["ad_copy"]:
                 cite(result, peer["ad_id"], f"{peer['brand']} copy “{peer['ad_copy']}”")

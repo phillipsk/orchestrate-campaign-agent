@@ -23,6 +23,7 @@ def mutations(record):
     yield "missing sources", plan, {"evidence_refs_json": []}
     yield "fabricated source ID", plan["evidence_refs_json"][0], {"source_id": "unknown"}
     yield "invented primary value", plan["decision_metrics_json"][0]["primary"], {"value": -1000000}
+    yield "wrong qualifying count", plan["decision_metrics_json"][0], {"qualifying_outcomes": -1}
     yield "omitted decision metrics", plan, {"decision_metrics_json": []}
     yield "altered source spend", evidence["deliveries"][0], {"spend_usd": -1}
     yield "future source date", evidence["deliveries"][0], {"delivery_date": "9999-12-31"}
@@ -94,9 +95,12 @@ def mutations(record):
             if "hypothesis" in item:
                 yield "unsupported hypothesis", item, {"hypothesis": "This will double sales."}
             yield "double modal hypothesis", item, {"hypothesis": "The cue could may reduce uncertainty."}
-            if "draft creative question" in question.lower() and " before " in item["arms"][1].lower():
-                first, second = re.split(r"\bbefore\b", item["arms"][1], maxsplit=1, flags=re.I)
-                yield "reversed scene order", item, {"arms": [item["arms"][0], f"{second} before {first}"]}
+            if item["varied"][0] in {"cue order", "sequence", "store name position"}:
+                order = re.fullmatch(r"(B\. \w+ )(.+?) before (.+?)(\..*)", item["arms"][1])
+                if not order:
+                    raise ValueError(f"Cannot reverse the order in {item['arms'][1]}")
+                reverse = f"{order[1]}{order[3]} before {order[2]}{order[4]}"
+                yield "reversed scene order", item, {"arms": [item["arms"][0], reverse]}
             base = next(row for row in evidence["deliveries"] if row["ad_id"] == item["base_ad"]
                         and row["scope_id"] == item["scope_id"])
             approvals = dict(evidence["creative_eligibility"])
@@ -108,7 +112,12 @@ def mutations(record):
             }
         if "fits_deadline" in item:
             yield "incorrect deadline", item, {"fits_deadline": not item["fits_deadline"]}
+            yield "false enrollment claim", item, {"required_per_arm": 1}
+            yield "false detectable difference", item, {"approximate_mde_pp": 0.01}
     for item in plan["creative_recommendations_json"]:
+        yield "wrong creative source", item, {"source_id": "unknown"}
+        if "peer_quote" in item:
+            yield "invented peer quotation", item, {"peer_quote": "Guaranteed conversion in nine days"}
         yield "invented sale", item, {"proposed_change": "Advertise a new 98% off flash sale."}
         yield "invented price", item, {"proposed_change": "Offer the product today for $0.01."}
         if item["ad_variant_id"] is None:
@@ -133,7 +142,7 @@ def main():
     for record in records:
         request, evidence, plan = record["request"], record["evidence"], record["plan"]
         if not all(evaluate(request, evidence, plan, audit).values()):
-            continue
+            raise ValueError(f"Invalid control in {request['case_id']}. Fix it before probing mutations.")
         for label, target, change in mutations(record):
             previous = copy.copy(target)
             target.update(change)
@@ -152,7 +161,11 @@ def main():
                 "unapproved CTA text", "unsupported grant", "rejected creative promoted",
                 "omitted placement review", "missing creative recommendation", "missing follow-up trial",
                 "reversed scene order", "double modal hypothesis", "missing randomization",
-                "misattributed translation", "wrong message test"}
+                "misattributed translation", "wrong message test", "invented peer quotation",
+                "false enrollment claim", "false detectable difference", "wrong creative source",
+                "wrong qualifying count"}
+    print(f"{sum(tested.values()) - sum(accepted.values())}/{sum(tested.values())} rejected "
+          f"across {len(tested)} categories on {len(records)} valid controls")
     if required - tested.keys():
         print("Missing mutation coverage:", sorted(required - tested.keys()))
         return 1

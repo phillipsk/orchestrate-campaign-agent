@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 
 from specialists import MODEL, REVISION
+from scenes import MODEL as SCENE_MODEL, REVISION as SCENE_REVISION
 
 
 def encode(value):
@@ -31,9 +32,15 @@ def usage_report(records, inputs, replay):
             prompts[call["role"]] += call["input_tokens"]
             completions[call["role"]] += call["output_tokens"]
     n = len(records)
-    total = sum(prompts.values()) + sum(completions.values())
+    batches = {} if replay else {
+        frame["scene"]["batch"]: frame["scene"]["tokens"]
+        for record in records for frames in record["evidence"]["media"].values()
+        for frame in frames if "scene" in frame
+    }
+    input_tokens = sum(prompts.values()) + sum(batches.values())
+    total = input_tokens + sum(completions.values())
     lines = [
-        "# Usage for the submitted run", "",
+        "# Usage for the scored run" if not replay else "# Usage for a replay", "",
         f"{n} marketing requests. Local inference on Apple silicon. {cached} cached or replayed responses.", "",
         "| Model or role | Calls | Input tokens | Output tokens | Total tokens | Metered USD |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
@@ -41,22 +48,29 @@ def usage_report(records, inputs, replay):
     for role in sorted(roles):
         lines.append(f"| {MODEL} · {role} | {roles[role]} | {prompts[role]} | {completions[role]} | "
                      f"{prompts[role]+completions[role]} | 0 |")
+    if batches:
+        lines.append(f"| {SCENE_MODEL} · scene matching | {len(batches)} | "
+                     f"{sum(batches.values())} | 0 | {sum(batches.values())} | 0 |")
     vision_inputs = 0 if replay else inputs
     for name in ("VNRecognizeTextRequest", "VNClassifyImageRequest", "VNDetectFaceRectanglesRequest"):
         lines.append(f"| Apple Vision · {name} | {vision_inputs} | n/a | n/a | n/a | 0 |")
     lines.extend([
-        f"| Total | {sum(roles.values()) + 3*vision_inputs} | {sum(prompts.values())} | "
+        f"| Total | {sum(roles.values()) + len(batches) + 3*vision_inputs} | {input_tokens} | "
         f"{sum(completions.values())} | {total} | 0 |", "",
         f"Language model calls per request averaged {sum(roles.values())/n:.3f}. "
-        f"Mean input and output were {sum(prompts.values())/n:.2f} and {sum(completions.values())/n:.2f} "
+        f"Mean input and output were {input_tokens/n:.2f} and {sum(completions.values())/n:.2f} "
         f"tokens per request, or {total/n:.2f} combined. Estimated metered model cost was "
         "USD 0 for the run and USD 0 per request. This excludes hardware, power and development chat.", "",
         f"The run used {inputs} distinct image or frame observations. Vision has no exposed token counter. "
-        "Only the language model uses reported text tokens. Each local invocation includes its chat template. "
+        "Language token counts include the chat template. "
         "Model responses reused by prompt hash count once.", "",
     ])
     if roles:
         lines.append(f"MLX Community quantization of Qwen3-4B-Instruct-2507. Model revision `{REVISION}`.")
+    if batches:
+        lines.append(f"\nSigLIP ONNX revision {SCENE_REVISION}. Count one call per image batch, including "
+                     "each text query once per batch without padding. Scores have no output tokens. "
+                     "Image tensors are excluded from text totals.")
     return "\n".join(lines) + "\n"
 
 

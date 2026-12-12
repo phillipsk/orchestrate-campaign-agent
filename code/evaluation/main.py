@@ -10,6 +10,8 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from evaluation.claims import check_claims
+from evaluation.clearance import verify_clearance
 from evaluation.comparisons import completed_tests, creative_support, proposed_tests
 from evaluation.content import creative_terms, media_coverage
 from evaluation.decision import check_allocation, metric_key, number
@@ -42,6 +44,7 @@ def evaluate(request, evidence, plan, dataset=None):
     try:
         source = audit.case(request)
         checks["source_records"] = audit.verify(request, evidence, source)
+        checks["placement_clearance"] = verify_clearance(request, source, evidence, plan)
         checks["evidence_at_cutoff"] = evidence_dates(request, evidence)
         checks["plan_coverage"] = (
             plan["case_id"] == request["case_id"] and bool(plan["rationale"].strip())
@@ -51,6 +54,7 @@ def evaluate(request, evidence, plan, dataset=None):
         checks["benchmark_evidence"] = benchmark_evidence(request, evidence, plan)
         checks.update(check_allocation(request, source, evidence.get("creative_eligibility", {}), plan))
         checks["comparison_arms_match"] = completed_tests(request, source, plan["comparisons_json"])
+        checks.update(check_claims(request, source, evidence, plan))
         checks["required_media"] = media_coverage(request, evidence, plan)
         checks["creative_evidence"] = creative_support(request, evidence, plan)
         checks["creative_terms"] = creative_terms(request, evidence, plan)
@@ -74,14 +78,17 @@ def validate_samples(records, dataset):
     def metrics(items, reference):
         # Worked plans round values to two decimals and may omit irrelevant placements.
         actual = {metric_key(item): item for item in items}
-        fields = ("name", "status", "operator", "limit", "meets_limit")
+        fields = ("name", "unit", "status", "operator", "limit", "meets_limit", "numerator", "denominator")
         for expected in reference:
             item = actual.get(metric_key(expected))
-            if not item:
+            if not item or not expected.keys() <= item.keys():
+                return False
+            if any(item[field] != expected[field] for field in ("spend_usd", "qualifying_outcomes")
+                   if field in expected):
                 return False
             for role in ("primary", "secondary"):
                 a, b = item[role], expected[role]
-                if any(a.get(field) != b.get(field) for field in fields):
+                if not b.keys() <= a.keys() or any(a[field] != b[field] for field in fields if field in b):
                     return False
                 if a["value"] is None or b["value"] is None:
                     if a["value"] != b["value"]:
@@ -99,13 +106,32 @@ def validate_samples(records, dataset):
         actual = row["plan"]
         worked = {key: json.loads(value) if key.endswith("_json") else value
                   for key, value in expected[case_id].items()}
-        creative = "creative_recommendations_json"
+        edits = actual["creative_recommendations_json"]
+        examples = worked["creative_recommendations_json"]
+        tests = actual["comparisons_json"]
+        reference_tests = worked["comparisons_json"]
+        # Match the role and applicable fields, not the prose or an arbitrary ordering.
+        fits = all(any(
+            candidate["status"] == test["status"] and candidate["comparison_id"] == test["comparison_id"]
+            and test.keys() <= candidate.keys()
+            and all(candidate[k] == test[k] for k in (
+                "estimated_cost_usd", "available_for_test_usd", "fits_budget", "fits_deadline"
+            ) if k in test)
+            for candidate in tests
+        ) for test in reference_tests)
         results[case_id] = {
+            "sample_schema": all(
+                all(any(example.keys() <= item.keys() for item in actual[key]) for example in worked[key])
+                for key in worked if key.endswith("_json")
+            ),
             "sample_budget": number(actual["unallocated_budget_usd"]) == number(worked["unallocated_budget_usd"]),
             "sample_metrics": metrics(actual["decision_metrics_json"], worked["decision_metrics_json"]),
             "sample_allocations": allocations(actual["allocations_json"]) == allocations(worked["allocations_json"]),
-            "sample_tests": comparisons(actual["comparisons_json"]) == comparisons(worked["comparisons_json"]),
-            "sample_creative": bool(actual[creative]) == bool(worked[creative]),
+            "sample_tests": fits and comparisons(tests) == comparisons(reference_tests),
+            "sample_creative": len(edits) == len(examples) and all(any(
+                item["ad_variant_id"] == example["ad_variant_id"] and example.keys() <= item.keys()
+                for item in edits
+            ) for example in examples),
         }
     return results
 

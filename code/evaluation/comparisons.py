@@ -1,5 +1,6 @@
 """Verify arm coverage, creative sources and test feasibility against original terms."""
 
+import calendar
 import re
 from datetime import date, datetime, timedelta
 from math import ceil
@@ -121,6 +122,24 @@ def supported_reference(item, row, media):
 
 def creative_support(request, evidence, plan):
     suggestions = plan["creative_recommendations_json"]
+    for item in suggestions:
+        if "peer_quote" in item or "peer_delivery_id" in item:
+            peer = next((r for r in evidence["peer_deliveries"]
+                         if r["delivery_id"] == item["peer_delivery_id"]), None)
+            quote = item["peer_quote"]
+            if not peer or not quote.strip() or quote not in item["peer_inspiration"]:
+                return False
+            spans = [peer["ad_copy"] or ""] + [
+                " ".join(frame["text"]) for path in peer["media_path"].splitlines()
+                for frame in evidence["media"].get(path, [])
+            ]
+            if not any(quote in text for text in spans):
+                return False
+        if "source_id" in item and (not item.get("reason", "").strip() or not any(
+            ref["source_id"] == item["source_id"] and ref["detail"] == item["reference"]
+            for ref in plan["evidence_refs_json"]
+        )):
+            return False
     rows = evidence["deliveries"] + evidence.get("peer_deliveries", [])
     funded = {(x["scope"]["scope_id"], x["ad_variant_id"]) for x in plan["allocations_json"]}
     for row in rows:
@@ -157,60 +176,69 @@ def test_cost(text):
     return None
 
 
-def calendar_date(text, year):
-    match = re.search(r"\d{4}-\d{2}-\d{2}|[A-Z][a-z]+ \d{1,2}\b", text)
+def calendar_date(text, year, cutoff=None):
+    months = "|".join(calendar.month_name[1:])
+    match = re.search(rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:{months}) \d{{1,2}})\b", text, re.I)
     if not match:
         raise ValueError("Missing calendar date")
     if "-" in match[0]:
         return date.fromisoformat(match[0])
-    return datetime.strptime(f"{match[0]} {year}", "%B %d %Y").date()
+    parsed = datetime.strptime(f"{match[0]} {year}", "%B %d %Y").date()
+    if cutoff and (cutoff - parsed).days > 180:
+        parsed = parsed.replace(year=parsed.year + 1)
+    return parsed
 
 
 def validate_schedule(test, request, terms, remaining):
     """Rebuild each quoted slot independently, including sample supply and full delivery days."""
     year = request["as_of"][:4]
-    start, deadline = calendar_date(terms, year), calendar_date(request["question"], year)
+    today = date.fromisoformat(request["as_of"])
+    start = max(today, calendar_date(terms, year, today))
+    deadline = calendar_date(request["question"], year, today)
     delay = re.search(r"(?:allow|Allow) (\d+|one|two|three) (?:more )?days? after delivery", terms)
     if not delay:
         return False
     review = int(delay[1]) if delay[1].isdigit() else {"one": 1, "two": 2, "three": 3}[delay[1]]
-    quoted = re.findall(r"\w+ costs \$(\d+) total, ([^.]+)", terms)
+    quoted = re.findall(r"(\w+) costs \$(\d+(?:\.\d+)?) total, ([^.]+)", terms)
     if not quoted:
-        quoted = [(test_cost(terms), terms)]
+        quoted = [("Quoted placement", test_cost(terms), terms)]
     if len(test.get("slots", [])) != len(quoted):
         return False
     feasible = []
-    for price, description in quoted:
+    for name, price, description in quoted:
         minimum = re.search(r"(?:needs|book|takes) (\d+)", description)
         supply = re.search(r"(\d+) (?:approved unique users per arm in total|available per arm)", description)
         throughput = re.search(r"(\d+) (?:assigned )?per arm (?:each|per) day", description)
         if not (minimum and supply and throughput):
             return False
         required, available, daily = int(minimum[1]), int(supply[1]), int(throughput[1])
-        days = ceil(required / daily)
-        end = start + timedelta(days=days + review)
+        if required <= 0:
+            return False
+        days = ceil(required / daily) if daily else None
+        end = start + timedelta(days=days + review) if days else None
         cost = number(price)
-        valid = cost <= remaining and required <= available and end <= deadline
+        on_time = end is not None and end <= deadline
+        valid = cost <= remaining and required <= available and on_time
         expected = {
             "required_per_arm": required, "available_per_arm": available, "daily_per_arm": daily,
-            "fits_inventory": required <= available, "start_date": start.isoformat(),
-            "delivery_days": days, "review_days": review, "result_date": end.isoformat(),
-            "fits_deadline": end <= deadline, "fits_budget": cost <= remaining, "feasible": valid,
+            "fits_inventory": required <= available and daily > 0, "start_date": start.isoformat(),
+            "delivery_days": days, "review_days": review, "result_date": end.isoformat() if end else None,
+            "deadline": deadline.isoformat(), "fits_deadline": on_time,
+            "fits_budget": cost <= remaining, "feasible": valid,
         }
-        slot = next((x for x in test["slots"] if same_number(x["estimated_cost_usd"], cost)), None)
+        slot = next((x for x in test["slots"] if x["name"] == name
+                     and same_number(x["estimated_cost_usd"], cost)), None)
         if slot is None or any(slot.get(k) != v for k, v in expected.items()):
+            return False
+        if "approximate_mde_pp" in slot and slot["approximate_mde_pp"] != round(280 / (2 * required)**0.5, 1):
             return False
         if valid:
             feasible.append(slot)
     chosen = max(feasible, key=lambda x: x["required_per_arm"]) if feasible else None
     if test.get("selected_slot") != (chosen["name"] if chosen else None):
         return False
-    return any(
-        same_number(test["estimated_cost_usd"], slot["estimated_cost_usd"])
-        and test.get("fits_deadline") == slot["fits_deadline"]
-        and (not chosen or chosen == slot)
-        for slot in test["slots"]
-    )
+    return any(all(test.get(key) == value for key, value in slot.items()) and (not chosen or chosen == slot)
+               for slot in test["slots"])
 
 
 def proposed_tests(request, source, plan):
