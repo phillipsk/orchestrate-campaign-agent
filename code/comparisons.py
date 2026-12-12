@@ -129,6 +129,72 @@ def describe_changes(rows, design):
     return varied, fixed
 
 
+def render_finding(request, records, deliveries, varied, stats):
+    """Format a comparison from measured arms and the original assignment records."""
+    by_id = {d["delivery_id"]: d for d in deliveries}
+    notes = []
+    for stat in stats:
+        arm = stat["arm_id"]
+        ad = by_id[stat["delivery_ids"][0]]["ad_id"]
+        if "strata" in stat:
+            detail = ". ".join(f"{s['delivery_ids'][0]} recorded {summarize_metric(s)}" for s in stat["strata"])
+            notes.append(f"{arm} has separate cohorts. {detail}.")
+        else:
+            ids = ", ".join(stat["delivery_ids"])
+            notes.append(f"{arm} ({ad}, {ids}) recorded {summarize_metric(stat)}.")
+    broken = any("strata" in arm for arm in stats)
+    assignment = records[0]["assignment_method"]
+    if broken:
+        notes.append(f"{assignment} Keep the batches separate. The opening line cannot be credited with a lift across these cohorts. Rerun on one deduplicated, randomized roster.")
+        support = "separate cohorts"
+    elif any(s["primary"]["value"] is None or s["secondary"]["meets_limit"] is None for s in stats):
+        notes.append("Wait for the cohort reports before declaring a winner.")
+        support = "incomplete"
+    else:
+        randomized = all(
+            re.search(r"\b(?:at random|randomized|randomization)\b", r["assignment_method"], re.I)
+            and not re.search(r"\b(?:not|never|non)[ -]random", r["assignment_method"], re.I)
+            for r in records
+        )
+        if any(s["pooled"] for s in stats):
+            notes.append(f"Combined disjoint deliveries by adding dollars and counts. {assignment}")
+        if not randomized:
+            notes.append("The records do not establish random assignment. Treat this comparison as descriptive.")
+        support = "whole ad" if len(varied) > 1 else "single change"
+        if len(varied) > 1:
+            notes.append("Compare the complete variants. Several attributes moved together, so individual effects remain unknown.")
+        else:
+            notes.append(f"The observed difference concerns {varied[0]} within this audience.")
+        language = translation(deliveries, " ".join(r["changed_element"] for r in records))
+        if language:
+            settings = ", ".join(dict.fromkeys(d["language"] for d in deliveries))
+            notes.append(f"The caption changed from {language} with audience setting {settings}.")
+            if len(varied) == 1 and randomized:
+                notes.append(f"The comparison isolates this translation with the same "
+                             f"“{deliveries[0]['cta']}” button and original artwork in the tested cohort.")
+                if "store address" in request["question"].lower():
+                    notes.append("The historical test measured the full storefront image. A crop remains untested.")
+            elif len(varied) > 1:
+                buttons = " to ".join(dict.fromkeys(d["cta"] for d in deliveries))
+                notes.append(f"The combined result includes the button change from {buttons}. "
+                             "Translation alone cannot be credited for that difference.")
+        qualified = [s for s in stats if s["secondary"]["meets_limit"]]
+        if qualified:
+            choose = min if request["objective"] == "cost_per_outcome" else max
+            leader = choose(qualified, key=lambda s: s["primary"]["value"])
+            notes.append(f"{leader['arm_id']} leads among qualifying arms before current placement restrictions.")
+        else:
+            notes.append("Neither arm supports rollout under the secondary limit.")
+    if len(stats) == 2 and not broken:
+        a, b = stats
+        if None not in (a["outcomes"], b["outcomes"]) and abs(a["spend_usd"]-b["spend_usd"]) < 0.005:
+            delta = b["outcomes"] - a["outcomes"]
+            notes.append(f"At equal spend the change from {a['arm_id']} to {b['arm_id']} was {delta:+d} outcomes.")
+        if note := precision_note(a, b):
+            notes.append(note)
+    return support, " ".join(notes)
+
+
 def analyze_comparisons(request, evidence, measure):
     lookup = {row["delivery_id"]: row for row in evidence["deliveries"]}
     tests = defaultdict(lambda: defaultdict(list))
@@ -142,72 +208,17 @@ def analyze_comparisons(request, evidence, measure):
         deliveries = [lookup[r["delivery_id"]] for r in records]
         varied, fixed = describe_changes(deliveries, " ".join(r["changed_element"].lower() for r in records))
         fixed.extend(dict.fromkeys(short(r["held_fixed"].split(". ")[0], 200) for r in records))
-        stats, notes = [], []
+        stats = []
         for arm, assigned in arms.items():
             rows = [lookup[r["delivery_id"]] for r in assigned]
             audit = " ".join(f"{item['assignment_method']} {item['held_fixed']}" for item in assigned)
             stat = audit_arm(arm, rows, audit, request, measure)
             stats.append(stat)
-            if "strata" in stat:
-                detail = ". ".join(f"{s['delivery_ids'][0]} recorded {summarize_metric(s)}" for s in stat["strata"])
-                notes.append(f"{arm} has separate cohorts. {detail}.")
-            else:
-                ids = ", ".join(stat["delivery_ids"])
-                notes.append(f"{arm} ({rows[0]['ad_id']}, {ids}) recorded {summarize_metric(stat)}.")
-        broken = any("strata" in arm for arm in stats)
-        assignment = records[0]["assignment_method"]
-        if broken:
-            notes.append(f"{assignment} Keep the batches separate. The opening line cannot be credited with a lift across these cohorts. Rerun on one deduplicated, randomized roster.")
-            support = "separate cohorts"
-        elif any(s["primary"]["value"] is None or s["secondary"]["meets_limit"] is None for s in stats):
-            notes.append("Wait for the cohort reports before declaring a winner.")
-            support = "incomplete"
-        else:
-            randomized = all(
-                re.search(r"\b(?:at random|randomized|randomization)\b", r["assignment_method"], re.I)
-                and not re.search(r"\b(?:not|never|non)[ -]random", r["assignment_method"], re.I)
-                for r in records
-            )
-            if any(s["pooled"] for s in stats):
-                notes.append(f"Combined disjoint deliveries by adding dollars and counts. {assignment}")
-            if not randomized:
-                notes.append("The records do not establish random assignment. Treat this comparison as descriptive.")
-            support = "whole ad" if len(varied) > 1 else "single change"
-            if len(varied) > 1:
-                notes.append("Compare the complete variants. Several attributes moved together, so individual effects remain unknown.")
-            else:
-                notes.append(f"The observed difference concerns {varied[0]} within this audience.")
-            language = translation(deliveries, " ".join(r["changed_element"] for r in records))
-            if language:
-                settings = ", ".join(dict.fromkeys(d["language"] for d in deliveries))
-                notes.append(f"The caption changed from {language} with audience setting {settings}.")
-                if len(varied) == 1 and randomized:
-                    notes.append(f"The comparison isolates this translation with the same "
-                                 f"“{deliveries[0]['cta']}” button and original artwork in the tested cohort.")
-                    if "store address" in request["question"].lower():
-                        notes.append("The historical test measured the full storefront image. A crop remains untested.")
-                elif len(varied) > 1:
-                    buttons = " to ".join(dict.fromkeys(d["cta"] for d in deliveries))
-                    notes.append(f"The combined result includes the button change from {buttons}. "
-                                 "Translation alone cannot be credited for that difference.")
-            qualified = [s for s in stats if s["secondary"]["meets_limit"]]
-            if qualified:
-                choose = min if request["objective"] == "cost_per_outcome" else max
-                leader = choose(qualified, key=lambda s: s["primary"]["value"])
-                notes.append(f"{leader['arm_id']} leads among qualifying arms before current placement restrictions.")
-            else:
-                notes.append("Neither arm supports rollout under the secondary limit.")
-        if len(stats) == 2 and not broken:
-            a, b = stats
-            if None not in (a["outcomes"], b["outcomes"]) and abs(a["spend_usd"]-b["spend_usd"]) < 0.005:
-                delta = b["outcomes"] - a["outcomes"]
-                notes.append(f"At equal spend the change from {a['arm_id']} to {b['arm_id']} was {delta:+d} outcomes.")
-            if note := precision_note(a, b):
-                notes.append(note)
+        support, finding = render_finding(request, records, deliveries, varied, stats)
         results.append({
             "comparison_id": test, "status": "analyzed", "arms": list(arms),
             "varied": varied, "held_fixed": fixed, "arm_results": stats,
-            "support": support, "finding": " ".join(notes),
+            "support": support, "finding": finding,
         })
     return results
 

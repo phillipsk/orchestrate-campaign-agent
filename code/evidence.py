@@ -39,19 +39,23 @@ def _shared_budget(sentences, cutoff):
         r"\b(?:(?:shared|combined|joint|pooled|aggregate)|share (?:one|a)) "
         r"(?:(?:spending|spend|budget) )?(?:cap|limit|ceiling)\b"
     )
+    revision = re.compile(
+        r"(?:(?:it |(?:this|the) (?:cap|limit|ceiling) )?(?:effective|revised|updated)\b"
+        r"|as of \d{4}-\d\d-\d\d,? (?:it|(?:this|the) (?:cap|limit|ceiling))\b)"
+    )
     ads, revisions = [], []
     found = False
     for sentence in sentences:
         if group.search(sentence):
             found = True
             ads.extend(re.findall(r"\bad_\d+\b", sentence))
-        elif not (found and re.match(r"(?:it |the cap |the limit )?(?:effective|revised|updated)\b", sentence)):
+        elif not (found and revision.match(sentence)):
             continue
         # Accept either date-before-price or price-before-date lists. Keep the
         # order of the pairs, then choose by date, never by price or text order.
         dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", sentence)
         prices = re.findall(r"\$(\d+(?:\.\d+)?)", sentence)
-        if len(prices) != len(dates):
+        if len(prices) != len(dates) or (not dates and revision.match(sentence)):
             return [], None, "shared ceiling has ambiguous effective dates or prices"
         revisions.extend((day, float(value)) for day, value in zip(dates, prices) if day <= cutoff)
     if not found:
@@ -67,14 +71,22 @@ def _shared_budget(sentences, cutoff):
 def _routing_bound(text):
     # A request for a worst case is insufficient. Establish the actual bound
     # from a fixed denominator and an explicit one-error-per-open-record rule.
-    cohort = re.search(r"fixed (\d+)[ -]\w+ cohort[: ,]+(\d+) (?:have been |were |are )?adjudicated", text)
+    cohort = re.search(r"fixed (\d+)[ -](\w+) cohort[: ,]+(\d+) (?:have been |were |are )?adjudicated", text)
     known = re.search(r"(\d+) misroutes? among (?:the )?(\d+)", text)
     bound = re.search(r"(?:worst[ -]case|maximum|upper bound|least favorable|highest possible) [^.]*?rate", text)
-    if not (cohort and known and bound and re.search(r"(?:at most|no more than) (?:one|1) misroute", text)):
+    # A negated certification or a changed denominator invalidates the ceiling.
+    guarantee = re.search(
+        r"\b(?:confirmed|certified|verified|guaranteed) (?:that )?(?:each|every) unresolved (\w+) "
+        r"can add (?:at most|no more than) (?:one|1) misroute\b[^.]*?"
+        r"denominator (?:stays|remains|is fixed at) (\d+)\b", text)
+    if not (cohort and known and bound and guarantee and cohort[2] == guarantee[1]):
         return None
-    total, resolved = map(int, cohort.groups())
+    clause = text[text.rfind(".", 0, guarantee.start()) + 1:guarantee.end()]
+    if re.search(r"\b(?:not|never|cannot|unconfirmed|uncertain|withdrawn|may|might|possibly|could)\b|n['’]t\b", clause):
+        return None
+    total, resolved = int(cohort[1]), int(cohort[3])
     count, reviewed = map(int, known.groups())
-    if 0 <= count <= resolved == reviewed <= total and total > 0:
+    if 0 <= count <= resolved == reviewed <= total and total > 0 and total == int(guarantee[2]):
         return {"total": total, "adjudicated": resolved, "known": count}
     return None
 
@@ -101,9 +113,10 @@ def requirements(request) -> Terms:
     market_limit = None
     if fixed:
         for sentence in sentences:
-            if re.search(r"\b(?:every|each|per|any)[ -](?:\w+ )?market\b", sentence):
-                rates = re.findall(r"(\d+(?:\.\d+)?)\s*%", sentence)
-                if len(rates) != 1 or market_limit is not None:
+            local = re.search(r"\b(?:every|each|per|any|no)[ -](?:\w+ )?market\b", sentence)
+            rates = re.findall(r"(\d+(?:\.\d+)?)\s*%", sentence)
+            if local or (rates and re.search(r"\bmarkets?\b", sentence)):
+                if not local or len(rates) != 1 or market_limit is not None:
                     unresolved = "market-specific limit is ambiguous"
                 else:
                     market_limit = float(rates[0])

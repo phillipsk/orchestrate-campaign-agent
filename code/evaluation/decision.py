@@ -36,12 +36,19 @@ def secondary_result(request, rows):
         # Verify the signed counts against both the adjudicated roster and
         # the report denominator. Do not infer a ceiling from a pending count.
         size = reports[0]["denominator"]
-        cohort = re.search(r"fixed (\d+)[ -]\w+ cohort\D+(\d+) [^.,]+?adjudicated", text)
+        cohort = re.search(r"fixed (\d+)[ -](\w+) cohort\D+(\d+) [^.,]+?adjudicated", text)
         checked = re.search(r"(\d+) misroutes? among (?:the )?(\d+) adjudicated", text)
+        certified = cohort and any(
+            re.search(r"\b(?:verified|guaranteed|confirmed|certified) (?:that )?(?:every|each) "
+                      rf"unresolved {cohort[2]} can add (?:no more than|at most) (?:1|one) misroute\b", clause)
+            and not re.search(r"\b(?:never|not|cannot|withdrawn|uncertain|unconfirmed|may|might|could|possibly)"
+                              r"\b|n['’]t\b", clause)
+            and re.search(rf"\bdenominator (?:remains|stays|is fixed at) {size}\b", clause)
+            for clause in text.split("."))
         if (len(rows) == 1 and size and request["secondary_operator"] == "<=" and cohort and checked
                 and re.search(r"worst\Wcase|maximum|highest possible|least favorable|upper bound", text)
-                and re.search(r"(?:no more than|at most) (?:1|one) misroute", text)
-                and size == int(cohort[1]) and int(cohort[2]) == int(checked[2])
+                and certified
+                and size == int(cohort[1]) and int(cohort[3]) == int(checked[2])
                 and 0 <= int(checked[1]) <= int(checked[2]) <= size):
             count, resolved = map(int, checked.groups())
             upper = Decimal((count + size - resolved) * 100) / size
@@ -161,10 +168,11 @@ def fixed_options(request, groups, metrics, amounts, caps):
                for cost, ad, city, count, total, events in standalone]
     options = [combo for size in range(1, len(singles) + 1) for combo in combinations(singles, size)]
     options.append([(pairs[city, ad], int(cost), int(count), *counts[city]) for cost, city, ad, count in bundle])
+    qualifier = r"\b(?:per|each|every|any|no)\W+(?:\w+\s+)?market\b"
     local = [sentence for sentence in re.split(r"(?<=[.!?])\s+", text.lower())
-             if re.search(r"\b(?:per|each|every|any)\W+(?:\w+\s+)?market\b", sentence)]
+             if re.search(qualifier, sentence) or ("%" in sentence and re.search(r"\bmarkets?\b", sentence))]
     rates = re.findall(r"(\d+(?:\.\d+)?)\s*%", " ".join(local))
-    if local and len(rates) != 1:
+    if local and (len(local) != 1 or len(rates) != 1 or not re.search(qualifier, local[0])):
         return False
     ceiling = number(rates[0]) if rates else None
     valid = []
@@ -213,8 +221,13 @@ def shared_limit(request):
                 and re.search(r"\b(?:cap|limit|ceiling)\b", sentence)):
             active = True
             ads.update(re.findall(r"\bad_\d+\b", sentence))
-        elif not (active and re.match(r"(?:it |the \w+ )?(?:updated|effective|revised)\b", sentence)):
-            continue
+        else:
+            if not active or not re.match(
+                    r"(?:(?:it |(?:the|this) \w+ )?(?:updated|effective|revised)\b"
+                    r"|as of \d{4}-\d{2}-\d{2},? (?:it|(?:the|this) (?:ceiling|cap|limit))\b)", sentence):
+                continue
+            if not pattern.search(sentence):
+                raise ValueError("Missing dated revision of shared cap")
         pairs = pattern.findall(sentence)
         if len(pairs) != sentence.count("$") or len(pairs) != len(re.findall(date, sentence)):
             raise ValueError("Inconsistent shared price and date pairs")

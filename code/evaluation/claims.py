@@ -21,21 +21,48 @@ def asserts(text, predicate):
     return False
 
 
+def booking_terms(metric):
+    """Recover the figures for this line from the metrics checked by check_allocation."""
+    projection = metric.get("projection", {})
+    count, primary, secondary = metric["outcomes"], metric["primary"], metric["secondary"]
+    if projection:
+        text = f"{projection['outcomes']} projected outcomes"
+        if "net_value_usd" in projection:
+            text += (f" at ${projection['unit_value_usd']:.2f} less ${projection['incentive_usd']:.2f} incentive each, "
+                     f"net ${projection['net_value_usd']:.2f} after media")
+    elif not count:
+        text = "zero confirmed outcomes" if count == 0 else "outcomes " + primary["status"]
+    elif primary["name"] == "net_value" and primary["value"] is not None:
+        efficiency = number(primary["value"]) / number(metric["spend_usd"])
+        text = f"${primary['value']:.2f} historical net, ${efficiency:.2f} per dollar"
+    else:
+        text = f"{count} outcomes at ${metric['spend_usd'] / count:.2f} each"
+    rate = projection.get("market_rate", secondary["value"])
+    if rate is not None:
+        num = projection.get("numerator", secondary["numerator"])
+        den = projection.get("denominator", secondary["denominator"])
+        text += f", {secondary['name'].replace('_', ' ')} {num}/{den} or {rate:.2f}%"
+        if rate == secondary["limit"] and secondary["meets_limit"]:
+            text += " exactly at the inclusive limit"
+    return text
+
+
 def receipt_matches(source, plan):
     """Require one matching instruction per funded line and one for any idle dollars."""
     rationale = plan["rationale"]
     markets = {(r["scope_id"], r["ad_id"]): r["region"] or r["country"] for r in source["deliveries"]}
-    projected = {metric_key(m): m.get("projection", {}) for m in plan["decision_metrics_json"]}
+    metrics = {metric_key(m): m for m in plan["decision_metrics_json"]}
     expected, choices = [], []
     for item in plan["allocations_json"]:
         key = metric_key(item)
-        if key not in markets or key not in projected:
+        if key not in markets or key not in metrics:
             return False
-        expected.append((number(item["allocation_usd"]), key[1], markets[key]))
-        if "option" in projected[key]:
-            choices.append(projected[key])
-    pattern = r"\bBook \$(\d+(?:\.\d+)?) for (\w+) in (.+?) \("
-    actual = [(number(price), ad, market) for price, ad, market in re.findall(pattern, rationale)]
+        expected.append((number(item["allocation_usd"]), key[1], markets[key], booking_terms(metrics[key])))
+        projection = metrics[key].get("projection", {})
+        if "option" in projection:
+            choices.append(projection)
+    pattern = r"\bBook \$(\d+(?:\.\d+)?) for (\w+) in (.+?) \(([^()]*)\)\."
+    actual = [(number(price), ad, market, detail) for price, ad, market, detail in re.findall(pattern, rationale)]
     if Counter(actual) != Counter(expected):
         return False
     remaining = number(plan["unallocated_budget_usd"])
@@ -58,7 +85,8 @@ def receipt_matches(source, plan):
         if selection not in rest:
             return False
         rest = rest.replace(selection, "", 1)
-    elif len(expected) == 1 and any(p.get("price_usd") == expected[0][0] for p in projected.values()):
+    elif len(expected) == 1 and any(
+            m.get("projection", {}).get("price_usd") == expected[0][0] for m in metrics.values()):
         rest = rest.replace("Book one complete reservation at its signed price.", "", 1)
     for test in plan["comparisons_json"]:
         if test.get("selected_slot"):
@@ -141,14 +169,19 @@ def attribution_matches(source, plan):
             return False
         if level == "separate cohorts" and not any(r.get("strata") for r in test["arm_results"]):
             return False
-        if level == "whole ad" and len(test["varied"]) < 2:
-            return False
+        if level == "whole ad":
+            if len(test["varied"]) < 2 or "individual effects remain unknown" not in test["finding"]:
+                return False
+            if any(v.startswith("caption language") for v in test["varied"]) and "CTA" in changes:
+                if "Translation alone cannot be credited for that difference." not in test["finding"]:
+                    return False
         randomized = all(re.search(r"\brandom(?:ized|ization)?\b", r["assignment_method"], re.I)
                          and not re.search(r"\b(?:not|never|non)[ -]random", r["assignment_method"], re.I)
                          for r in assigned)
         if level != "single change" or not randomized:
             if asserts(test["finding"] + " " + plan["rationale"],
-                       r"\b(?:caused?|credited?|credit|isolates?|doubled?|drove|attributable|proved?|had no effect)\b"):
+                       r"\b(?:caused?|credited?|credit|isolates?|doubled?|drove|attributable|proved?|had no effect|"
+                       r"accounts? for|explains?|came from|was responsible for|is responsible for|resulted from)\b"):
                 return False
         # The comparison citation contains the observed results only. Reconcile
         # the separately appended rollout statement with the placements actually bought.

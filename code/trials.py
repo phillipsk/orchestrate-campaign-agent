@@ -13,22 +13,22 @@ WORDS = "zero one two three four five six seven eight nine ten".split()
 
 
 def read_date(text, start, role):
-    matches = list(re.finditer(DATE, text, re.I))
+    # Even the only date in a note may just be the date it was published.
+    def relevant(m):
+        prefix, suffix = text[:m.start()], text[m.end():]
+        if role == "start":
+            verb = re.search(r"\b(?:starts?|begins?|slot is)(?: on)?\s+$", prefix, re.I)
+            return verb and not re.search(r"(?:\b(?:never|not|cannot|may|might|could)|n['’]t)\s+$",
+                                          prefix[:verb.start()], re.I)
+        return (re.search(r"\b(?:(?:reports?|settles?|result|readout) by|review is on|deadline is)\s+$",
+                          prefix, re.I)
+                or re.match(r"\s+(?:result deadline|readout|review)\b", suffix, re.I))
+
+    matches = [m for m in re.finditer(DATE, text, re.I) if relevant(m)]
     if not matches:
         return None
     if len(matches) > 1:
-        # A publication date is neither a slot start nor a reporting deadline.
-        def relevant(m):
-            prefix, suffix = text[:m.start()], text[m.end():]
-            if role == "start":
-                return re.search(r"\b(?:starts?|begins?|slot is)(?: on)?\s+$", prefix, re.I)
-            return (re.search(r"\b(?:(?:report|settle|result|readout) by|review is on|deadline is)\s+$",
-                              prefix, re.I)
-                    or re.match(r"\s+(?:result deadline|readout|review)\b", suffix, re.I))
-
-        matches = [m for m in matches if relevant(m)]
-        if len(matches) != 1:
-            raise ValueError(f"Ambiguous test {role}. Confirm the signed schedule.")
+        raise ValueError(f"Ambiguous test {role}. Confirm the signed schedule.")
     match = matches[0]
     if "-" in match[0]:
         return date.fromisoformat(match[0])
@@ -43,8 +43,12 @@ def trial_price(text):
     per_arm = re.search(AMOUNT + r"(?: of media)?(?:-| )(?:per|for each)[ -]arm", text, re.I)
     if not per_arm:
         return None
-    fee = re.search(r"(?:one.time |setup is |setup fee of )" + AMOUNT, text, re.I)
-    setup = Decimal(fee[1]) if fee else Decimal(0)
+    fees = re.findall(AMOUNT + r" (?:one[ -]time )?setup\b|\bsetup(?: fee| charge)? (?:is|of) "
+                      + AMOUNT, text, re.I)
+    free = re.search(r"\bno setup\b", text, re.I)
+    if re.search(r"\bsetup\b", text, re.I) and len(fees) + bool(free) != 1:
+        raise ValueError("Missing or ambiguous setup fee")
+    setup = Decimal(fees[0][0] or fees[0][1]) if fees else Decimal(0)
     price = Decimal(per_arm[1])
     return {"media_per_arm_usd": float(price), "setup_fee_usd": float(setup),
             "estimated_cost_usd": float(price * 2 + setup)}
@@ -81,16 +85,17 @@ def signed_slots(note, start, deadline, balance):
         if need <= 0:
             raise ValueError("Each arm needs a positive minimum enrollment")
         days = ceil(need / daily) if daily else None
-        result = start + timedelta(days=days + review_days) if days else None
+        result = start + timedelta(days=days + review_days) if days and start else None
         slot = dict(price, name=name, required_per_arm=need, daily_per_arm=daily,
                     approximate_mde_pp=round(100 * (1.96 + 0.84) * sqrt(0.5 / need), 1),
                     available_per_arm=available, fits_inventory=available >= need and daily > 0,
-                    start_date=start.isoformat(), delivery_days=days, review_days=review_days,
+                    start_date=start.isoformat() if start else None, delivery_days=days, review_days=review_days,
                     result_date=result.isoformat() if result else None,
                     fits_budget=price["estimated_cost_usd"] <= balance)
         if deadline:
             slot.update(deadline=deadline.isoformat(), fits_deadline=bool(result and result <= deadline))
-        slot["feasible"] = slot["fits_budget"] and slot["fits_inventory"] and slot.get("fits_deadline", True)
+        slot["feasible"] = (start is not None and slot["fits_budget"] and slot["fits_inventory"]
+                            and slot.get("fits_deadline", True))
         slots.append(slot)
     return slots
 
@@ -105,10 +110,8 @@ def assess_trial(request, evidence, balance):
             continue
         today = date.fromisoformat(request["as_of"])
         start = read_date(note, today, "start")
-        if not start:
-            continue
         deadline = read_date(question, today, "deadline")
-        slots = signed_slots(note, max(start, today), deadline, balance)
+        slots = signed_slots(note, max(start, today) if start else None, deadline, balance)
         if not slots:
             continue
         best = max(slots, key=lambda s: (s["feasible"], s.get("fits_deadline", True),
@@ -135,7 +138,9 @@ def trial_conclusion(fields):
             days = slot["delivery_days"]
             outcome = (f"{slot['name']} costs ${slot['estimated_cost_usd']:g} for both arms and needs "
                        f"{slot['required_per_arm']} per arm.")
-            if days:
+            if not slot["start_date"]:
+                outcome += " Confirm the start date before promising a result."
+            elif days:
                 outcome += (f" From {slot['start_date']}, allow {days} day{'s' if days != 1 else ''} "
                             f"for delivery and {slot['review_days']} for review. "
                             f"Earliest result at full enrollment is {slot['result_date']}.")
@@ -143,7 +148,7 @@ def trial_conclusion(fields):
                 outcome += " Daily enrollment is unavailable. Secure a delivery slot before setting a result date."
             if shortfall > 0:
                 outcome += f" Add {shortfall} unique eligible participants per arm."
-            if days and not slot.get("fits_deadline", True):
+            if slot["result_date"] and not slot.get("fits_deadline", True):
                 outcome += f" This misses {slot['deadline']}. Move the review or start earlier."
             if not slot["fits_budget"]:
                 outcome += f" The remaining ${balance:g} falls short."

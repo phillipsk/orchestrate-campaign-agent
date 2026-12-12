@@ -158,6 +158,9 @@ class AuditDataset:
 
 
 def validate_references(request, evidence, plan):
+    from explanation import citations, description
+    from trials import trial_conclusion
+
     ids = {request["case_id"], request["campaign_id"], evidence["brief"]["source"]}
     ids.update(row["limit_id"] for row in evidence["limits"])
     ids.update(row["comparison_id"] for row in evidence["comparisons"])
@@ -173,14 +176,48 @@ def validate_references(request, evidence, plan):
     cited = {item["source_id"] for item in refs}
     if not refs or not all(cited) or not cited <= ids or not all(item["detail"].strip() for item in refs):
         return False
-    for pair in plan["allocations_json"]:
-        for row in evidence["deliveries"]:
-            if (pair["scope"]["scope_id"], pair["ad_variant_id"]) == (row["scope_id"], row["ad_id"]):
-                if row["delivery_id"] not in cited or any(
-                    row[key] and row[key]["report_id"] not in cited for key in ("outcome", "secondary")
-                ):
-                    return False
-    return set(re.findall(r"\bdelivery_\d+\b", request["question"])) <= cited
+    # AuditDataset.verify ties these rows and the selected reports to the
+    # source files. Rebuild the dated terms here, even on a complete hold.
+    active = list(latest_limits(evidence["limits"]).values())
+    live = bool(re.search(r"\b(?:zero|no|0) live[ -]mode misroutes?", request["question"], re.I))
+    base = citations(request, {**evidence, "active_limits": active, "requirements": {"zero_misroutes": live}})
+    required = {request["case_id"], request["campaign_id"], *(limit["limit_id"] for limit in active)}
+    named = set(re.findall(r"\bdelivery_\d+\b", request["question"]))
+    involved = named | {r["delivery_id"] for r in evidence["comparisons"]}
+    funded = {(a["scope"]["scope_id"], a["ad_variant_id"]) for a in plan["allocations_json"]}
+    protected = required | {limit["limit_id"] for limit in evidence["limits"]}
+    allowed = set(base.items())
+    # Signed quotes and the request can carry a second, derived assessment.
+    # The scheduling check independently verifies the terms and conclusion.
+    for test in plan["comparisons_json"]:
+        if test["status"] == "proposed" and (detail := trial_conclusion(test)):
+            allowed.add((test.get("quote_id", request["case_id"]), detail))
+    for row in evidence["deliveries"]:
+        delivery = row["delivery_id"]
+        protected.update((delivery, row["scope_id"]))
+        if delivery in evidence.get("creative_eligibility", {}):
+            # An ad may also have independent copy or CTA references.
+            required.add(row["ad_id"])
+        for report in row["outcome_reports"] + row["secondary_reports"]:
+            key = report["report_id"]
+            protected.add(key)
+            if key not in base:
+                allowed.add((key, description(report)))
+            if (report.get("stage") == "funnel" and report.get("measurement_definition")
+                    and any(r.get("benchmark_use") == "descriptive" and delivery in r["detail"] for r in refs)):
+                allowed.add((key, f"Same engagement definition and dates. {report['measurement_definition']}"))
+        # Decisions cover eligible alternatives, including vetoes, as well
+        # as both sides of a trial. Incidental off-scope reports are optional.
+        if row["eligible"] or delivery in involved or (row["scope_id"], row["ad_id"]) in funded:
+            required.update((delivery, row["scope_id"]))
+            required.update(row[k]["report_id"] for k in ("outcome", "secondary") if row[k])
+            if live:
+                audits = [r for r in row["secondary_reports"] if r["metric"] == "live_mode_misrouting_rate"]
+                if audits:
+                    required.add(max(audits, key=lambda r: (r["reported_on"], r["report_id"]))["report_id"])
+    details = {(r["source_id"], r["detail"]) for r in refs}
+    return (named <= cited and all((k, base.get(k)) in details for k in required)
+            and all((k, detail) in allowed for k, detail in details if k in protected))
 
 
 def benchmark_evidence(request, evidence, plan):
