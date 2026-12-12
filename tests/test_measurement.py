@@ -12,11 +12,12 @@ sys.path.insert(0, str(ROOT / "code"))
 
 from comparisons import precision_note, translation
 from evaluation.comparisons import calendar_date, validate_schedule
+from evaluation.content import follows_order
 from evaluation.main import AuditDataset
 from main import analyze, load_pairs, plan
 from reports import usage_report
 from specialists import LocalStudio
-from trials import signed_slots, trial_price
+from trials import assess_trial, signed_slots, trial_price
 
 
 class Measurement(unittest.TestCase):
@@ -85,6 +86,23 @@ class Measurement(unittest.TestCase):
         self.assertEqual(calendar_date("Group 12 settles by January 5.", "2026", date(2026, 12, 30)),
                          date(2027, 1, 5))
 
+    def test_publication_and_other_dates_are_not_scheduling_terms(self):
+        req, ev = deepcopy(self.rows[426])
+        plan(req, ev)
+        req["question"] = "A separate launch is planned for December 18. " + req["question"]
+        for limit in ev["active_limits"]:
+            limit["reason"] = "Published on December 1. " + limit["reason"]
+        quote = assess_trial(req, ev, 46)
+        note = next(l["reason"] for l in ev["active_limits"] if l["limit_id"] == quote["quote_id"])
+        self.assertEqual((quote["start_date"], quote["result_date"], quote["deadline"]),
+                         ("2026-12-11", "2026-12-14", "2026-12-13"))
+        self.assertIsNone(quote["selected_slot"])
+        self.assertTrue(validate_schedule(quote, req, note, 46))
+        self.assertFalse(validate_schedule(quote, req, note.replace("12-11", "12-10"), 46))
+        req["question"] += " Report by December 15."
+        with self.assertRaisesRegex(ValueError, "Ambiguous test deadline"):
+            assess_trial(req, ev, 46)
+
     def test_uncertainty_does_not_grant_clearance(self):
         req, ev = deepcopy(self.rows[71])
         test = plan(req, ev)["comparisons_json"][0]
@@ -119,6 +137,11 @@ class Measurement(unittest.TestCase):
             self.assertIsNone(studio.visible_cue("Show the existing blue label.", [{}]))
         studio.ask = lambda *args: "blue label"
         self.assertEqual(studio.visible_cue("Show the existing blue label.", [{}]), "blue label")
+
+    def test_first_means_before_even_without_literal_before_in_request(self):
+        question = "The draft creative question is ‘would showing the correct store name first help?’"
+        self.assertTrue(follows_order(question, "Put the store name before the invitation."))
+        self.assertFalse(follows_order(question, "Put the invitation before the store name."))
 
     def test_cost_counts_image_batches_once(self):
         record = {"language_calls": [], "evidence": {"media": {"image": [

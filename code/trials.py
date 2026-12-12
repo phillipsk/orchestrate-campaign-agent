@@ -12,10 +12,24 @@ AMOUNT = r"\$(\d+(?:\.\d{1,2})?)"
 WORDS = "zero one two three four five six seven eight nine ten".split()
 
 
-def read_date(text, start):
-    match = re.search(DATE, text, re.I)
-    if not match:
+def read_date(text, start, role):
+    matches = list(re.finditer(DATE, text, re.I))
+    if not matches:
         return None
+    if len(matches) > 1:
+        # A publication date is neither a slot start nor a reporting deadline.
+        def relevant(m):
+            prefix, suffix = text[:m.start()], text[m.end():]
+            if role == "start":
+                return re.search(r"\b(?:starts?|begins?|slot is)(?: on)?\s+$", prefix, re.I)
+            return (re.search(r"\b(?:(?:report|settle|result|readout) by|review is on|deadline is)\s+$",
+                              prefix, re.I)
+                    or re.match(r"\s+(?:result deadline|readout|review)\b", suffix, re.I))
+
+        matches = [m for m in matches if relevant(m)]
+        if len(matches) != 1:
+            raise ValueError(f"Ambiguous test {role}. Confirm the signed schedule.")
+    match = matches[0]
     if "-" in match[0]:
         return date.fromisoformat(match[0])
     month, day = match[0].lower().split()
@@ -90,10 +104,10 @@ def assess_trial(request, evidence, balance):
         if "after delivery" not in note.lower() or "per arm" not in note.lower():
             continue
         today = date.fromisoformat(request["as_of"])
-        start = read_date(note, today)
+        start = read_date(note, today, "start")
         if not start:
             continue
-        deadline = read_date(question, today)
+        deadline = read_date(question, today, "deadline")
         slots = signed_slots(note, max(start, today), deadline, balance)
         if not slots:
             continue

@@ -176,11 +176,20 @@ def test_cost(text):
     return None
 
 
-def calendar_date(text, year, cutoff=None):
+def calendar_date(text, year, cutoff=None, *, start=False):
     months = "|".join(calendar.month_name[1:])
-    match = re.search(rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:{months}) \d{{1,2}})\b", text, re.I)
-    if not match:
-        raise ValueError("Missing calendar date")
+    pattern = rf"\b(?:\d{{4}}-\d{{2}}-\d{{2}}|(?:{months}) \d{{1,2}})\b"
+    dates = list(re.finditer(pattern, text, re.I))
+    if len(dates) > 1:
+        # Independently locate the scheduling clause. Ignore dates in the
+        # surrounding commercial history, including publication timestamps.
+        before = (r"\b(?:start|starts|begins?|test slot is)(?: on)?\s+$" if start else
+                  r"\b(?:result by|report by|settle by|review is on|deadline is)\s+$")
+        dates = [d for d in dates if re.search(before, text[:d.start()], re.I) or
+                 (not start and re.match(r"\s+(?:result deadline|readout|review)\b", text[d.end():], re.I))]
+    if len(dates) != 1:
+        raise ValueError("Missing or ambiguous scheduling date")
+    match = dates[0]
     if "-" in match[0]:
         return date.fromisoformat(match[0])
     parsed = datetime.strptime(f"{match[0]} {year}", "%B %d %Y").date()
@@ -193,7 +202,7 @@ def validate_schedule(test, request, terms, remaining):
     """Rebuild each quoted slot independently, including sample supply and full delivery days."""
     year = request["as_of"][:4]
     today = date.fromisoformat(request["as_of"])
-    start = max(today, calendar_date(terms, year, today))
+    start = max(today, calendar_date(terms, year, today, start=True))
     deadline = calendar_date(request["question"], year, today)
     delay = re.search(r"(?:allow|Allow) (\d+|one|two|three) (?:more )?days? after delivery", terms)
     if not delay:

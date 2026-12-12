@@ -125,6 +125,22 @@ class ReviewCases(unittest.TestCase):
         record["plan"]["allocations_json"][0]["ad_variant_id"] = "ad_201"
         self.assertFalse(self.verified(record))
 
+    def test_location_risk_and_production_rights_are_case_specific(self):
+        warning = self.cases["case_595"]["plan"]
+        self.assertIn("SAMBHAJINAGAR", warning["rationale"])
+        self.assertIn("SAMBHAJINAGAR", warning["creative_recommendations_json"][0]["reference"])
+        self.assertIn("before release", warning["rationale"])
+        self.assertNotIn("top 76%", warning["rationale"])
+        self.assertIn("approved top 76%", self.cases["case_638"]["plan"]["rationale"])
+        self.assertEqual(self.cases["case_639"]["plan"]["unallocated_budget_usd"], 150)
+
+    def test_keep_approved_language_and_wording(self):
+        for case in (388, 455):
+            tests = self.cases[f"case_{case}"]["plan"]["comparisons_json"]
+            proposal, = [t for t in tests if t["status"] == "proposed"]
+            self.assertEqual(proposal["varied"], ["line break"])
+            self.assertTrue({"language", "image", "approved wording"} <= set(proposal["held_fixed"]))
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1].endswith(".jsonl"):

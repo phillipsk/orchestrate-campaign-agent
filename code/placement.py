@@ -327,10 +327,16 @@ def _describe(frame, positive):
         best = best[:2] + [i for i in range(len(text)) if words(text[i]) & positive][:2]
         best += [i for i in range(len(text)) if re.search(r"\d+[ap]?-\d+[ap]", text[i])][:1]
         best = set(best)
+    # In local-store artwork the postal line is more useful than an
+    # incidental slogan. Keep the rest of the raw OCR in the trace.
+    postal = [i for i, line in enumerate(text) if line.count(",") >= 2 and re.search(r"\b\d{5,6}\b", line)]
+    if postal:
+        best = set(postal + [i for i, line in enumerate(text)
+                             if re.search(r"\b(?:plot|road|street|avenue|block)\b", line, re.I)])
     fragments = [text[i][:90] for i in sorted(best)]
     detail = []
     if fragments:
-        detail.append("On-screen text “" + " / ".join(fragments) + "”")
+        detail.append(("Address from OCR “" if postal else "On-screen text “") + " / ".join(fragments) + "”")
     if frame["labels"]:
         detail.append("visual tags " + ", ".join(frame["labels"][:6]).replace("_", " "))
     if frame.get("faces"):
@@ -435,7 +441,8 @@ def _observe(row, directive, question, inspected, compare_copy):
         if not address:
             verified = False
         if address:
-            reference += ". Visible address “" + " / ".join(address) + "”"
+            if " / ".join(address) not in reference:
+                reference += ". Visible address “" + " / ".join(address) + "”"
             if not crop and row.get("region") and row["region"].lower() not in " ".join(address).lower():
                 mismatch = f"Full artwork shows an address outside {row['region']}. A corrected render is required."
     if crop and frames:
