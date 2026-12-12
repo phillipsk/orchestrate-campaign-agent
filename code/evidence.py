@@ -69,7 +69,8 @@ def _routing_bound(text):
     # from a fixed denominator and an explicit one-error-per-open-record rule.
     cohort = re.search(r"fixed (\d+)[ -]\w+ cohort[: ,]+(\d+) (?:have been |were |are )?adjudicated", text)
     known = re.search(r"(\d+) misroutes? among (?:the )?(\d+)", text)
-    if not (cohort and known and re.search(r"(?:at most|no more than) (?:one|1) misroute", text)):
+    bound = re.search(r"(?:worst[ -]case|maximum|upper bound|least favorable|highest possible) [^.]*?rate", text)
+    if not (cohort and known and bound and re.search(r"(?:at most|no more than) (?:one|1) misroute", text)):
         return None
     total, resolved = map(int, cohort.groups())
     count, reviewed = map(int, known.groups())
@@ -91,7 +92,7 @@ def requirements(request) -> Terms:
     minimum = re.search(r"(?:at least|minimum of|no fewer than) (\d+) confirmed outcomes", text)
     members, cap, unresolved = _shared_budget(sentences, request["as_of"])
     values = {}
-    terms = re.findall(r"contribution terms published and effective on ([\d-]+) are (.+?)(?:\.\s|$)", text)
+    terms = re.findall(r"contribution terms published and effective on (\d{4}-\d{2}-\d{2}) are (.+?)(?:[.;]\s|$)", text)
     for date, clause in sorted(terms):
         if date <= request["as_of"]:
             for amount, ad in re.findall(r"\$(\d+(?:\.\d+)?) (?:per qualifying unit )?for (ad_\d+)", clause):
@@ -102,7 +103,7 @@ def requirements(request) -> Terms:
         for sentence in sentences:
             if re.search(r"\b(?:every|each|per|any)[ -](?:\w+ )?market\b", sentence):
                 rates = re.findall(r"(\d+(?:\.\d+)?)\s*%", sentence)
-                if len(rates) != 1:
+                if len(rates) != 1 or market_limit is not None:
                     unresolved = "market-specific limit is ambiguous"
                 else:
                     market_limit = float(rates[0])

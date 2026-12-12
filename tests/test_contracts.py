@@ -8,7 +8,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code"))
+sys.path.insert(0, str(ROOT / "review"))
 
+from check_budgets import optimum, verify
 from evaluation.decision import check_allocation, net_unit
 from evaluation.sources import AuditDataset
 from evidence import open_dataset, retrieve
@@ -53,6 +55,7 @@ class ContractTests(unittest.TestCase):
                 bundle = self.solve(request)
                 self.assertEqual(self.booked(bundle), {"ad_13": 42, "ad_12": 58})
                 self.assertEqual(bundle["unallocated_budget_usd"], 20)
+                self.assertIn("Seattle at 3/20 (15.00%)", bundle["rationale"])
                 unrestricted = self.solve(self.request(442, original, ""))
                 self.assertEqual(self.booked(unrestricted), {"ad_13": 60, "ad_12": 60})
                 self.assertFalse(check_allocation(request, self.audit.case(request), {}, unrestricted)["objective"])
@@ -79,6 +82,22 @@ class ContractTests(unittest.TestCase):
         evidence = retrieve(self.db, unclear, self.audit.briefs)
         self.assertTrue(evidence["requirements"]["unresolved"])
         self.assertEqual(plan(unclear, evidence)["unallocated_budget_usd"], 125)
+
+    def test_budget_cross_check(self):
+        request = self.request(82)
+        result = self.solve(request)
+        source = self.audit.case(request)
+        trace = {"plan": result, "evidence": {"creative_eligibility": {}}}
+        self.assertIsNone(verify(request, source, trace))
+        # Shift one dollar to a weaker ad without breaking any spending limit.
+        result["allocations_json"][0]["allocation_usd"] -= 1
+        result["allocations_json"][1]["allocation_usd"] += 1
+        self.assertIn("better allocation", verify(request, source, trace))
+        # A new shared cap crossing a scope could make greedy fill suboptimal.
+        caps = [([1, 1, 1], 200), ([1, 1, 0], 100), ([1, 0, 1], 100),
+                ([-1, 0, 0], 0), ([0, -1, 0], 0), ([0, 0, -1], 0)]
+        self.assertIsNone(optimum([10, 9, 9], caps, [0, 100, 100]))
+        self.assertIn("better allocation", optimum([10, 9, 9], caps, [100, 0, 0]))
 
     def test_partial_window_is_bounded_by_records(self):
         for clause in ("maximum possible rate", "upper bound on the rate", "least favorable rate"):
