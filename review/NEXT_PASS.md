@@ -1,5 +1,7 @@
 # Next review and stopping rule
 
+The two review passes below are complete for the December 12 baseline. Read the [correction report](../HANDOFFS/results/06-correction-and-freeze.md) before repeating either one. Use a fresh report name and start with a specific new failure or changed input.
+
 Use one integrator and a fresh reviewer with a narrow question. A second model can help expose assumptions when it is given original sources first. Repeated votes on the same explanation are poor evidence of correctness.
 
 ## Before the next edit

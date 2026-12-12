@@ -1,0 +1,67 @@
+# What to change before the next freeze
+
+**Decision · one bounded correction pass.** Preserve the campaign optimizer. Improve what the report can claim, what counts as proof for creative approval and how a trace is validated. No new model role is justified by the evidence so far.
+
+December 12, 2026 ET · Private source `ae331b2` · Official inputs `44cc3a7`
+Private CSV SHA-256 `5b8d3bd4ce39b003d8f8cdd69b6c0071925731dde33b15bdeb2926d89c2f06e8`
+
+The reports examine the same 500 requests. Their sample sizes overlap. A copy deliberately changed during a review is a stress test. Only observations on the original records warrant calling a current answer wrong.
+
+## Evidence to carry forward
+
+| Question | Evidence | Decision |
+| --- | --- | --- |
+| Are the requested decisions supported as of the cutoff? | [Buyer audit](03-commercial-terms.md) compared original reports and effective terms. The 20 blind predictions matched their bookings and balances. | Retain the original comparison run. Keep dates, caps and unresolved outcomes under explicit tests. |
+| Does the money reconcile? | All 500 rollout ledgers balanced. All 121 future proposals use the rollout residual. Twelve of 20 quoted tests are affordable. Three of six signed schedules also clear timing and inventory. | Preserve separate treatment of rollout and experimental spend. A feasible slot still needs a useful decision rule and power. |
+| Can the actual ad run? | [Media review](02-blind-creative.md) matched all 16 blinded decisions, including 14 cleared and 14 blocked case–ad pairs. | No original booking reversal demonstrated. Require a witness for each material cue under changes. |
+| Does the explanation follow? | [Historical comparison](01-prior-submissions.md) and [replay audit](04-replay-and-tools.md) tested factual support separately from eligibility. | Correct one observed overstatement. Add checks for coordinated changes to findings and their citations. |
+| Which decisions depend on the model? | [Offline replay](04-replay-and-tools.md) reproduced the CSV exactly and reconciled usage. With perception held fixed, removing language roles affected 76 plans’ text and no money. | Keep explicit financial authority in code. Test draft quality blind. Visual evidence can affect eligibility. |
+| How should this affect judging preparation? | The [official guide](https://help.hackerrank.com/articles/3728112689-hackerrank-orchestrate) distinguishes code, output, interview and development record. | Show one real decision, a counterexample, a limit and the resulting check. Separate model roles in the running application from coding assistants used during development. |
+
+### What transferred from earlier events
+
+[The research comparison](01-prior-submissions.md#decision-summary) covers six public implementations across five editions. Two observations changed the checks. The [August router’s evaluation](https://github.com/eap5662/multimodal-notification-router-hackathon/blob/main/docs/evaluation.md) reports that advertised tools went unused in earlier builds. Test actual call paths and what changes when disabled. The [October auditor’s evaluation](https://github.com/Moath-COE/hackerrank-orchestrate-october26/blob/10b3ff029f2b02cdaa4acbbda2804bf0aac27ff1/code/evaluation/evaluation_report.md) separates correct statuses from exact supporting sequences. Test the client-facing evidence independently of the booking. Public editions and author reports can differ from the original entries. The linked research labels those limitations. The August demo was checked at metadata level only.
+
+## Priority 1 · Make claims traceable to the actual evidence
+
+**Current test design.** In the saved proposals for 122 and 446 CHAGEE asks about oolong. The campaign contract (local `dataset/campaign_briefs/chagee.md`) counts both featured drinks. Preserve that primary outcome and the cancellation limit. Also count fulfilled orders containing oolong by randomized arm, deduplicated by order ID. Predefine mixed orders. If the split cannot be measured, explicitly leave the product question open. The [buyer’s counterexample](03-commercial-terms.md) is decisive. At equal spend, total orders can rise from 10 to 12 while oolong orders fall from eight to six. The quoted test exactly fits the $54 balance in 446. In 122 it is $17 short.
+
+In 374 and 598 the DailyObjects caption already mentions phone model before colour. The proposed A arm reverses that sequence, while the recommendation calls A the existing execution. Make both arms unambiguous. Name A as a prepared colour-first version and B as model-first. Preserve equivalent wording, spend, audience, art and CTA. Ensure a literal reading cannot yield two identical ads. These are future test recommendations. Both current rollouts remain intact.
+
+**Current wording.** In 454 the California placement permits a light silver hero image. The accepted test hypothesis implies the depicted phone is popular. No popularity evidence appears in the brief, approvals or performance records. The reviewer accepted it. This affects the rationale for the future test. The $155 buy for ad_215 still has support.
+
+A defensible hypothesis would be “Stronger contrast around the silver phone may help viewers notice the trade-in message before starting an estimate.” I checked that the current evaluator accepts both statements. Cases 127 and 216 also show unmatched quotation marks around extracted creative cues. Keep a balanced source span rather than splicing a label into the quotation. A regression should accept the bounded mechanism and decline unsupported product or audience facts. Drop an optional hypothesis when its factual premise lacks a source. Adding a word ban for this one adjective would leave the mechanism intact.
+
+**Verifier exposure.** The original 641 correctly reports 112 and 224 orders and explains that the caption and button changed together. On a copy I swapped the counts in the finding and corresponding citation without touching the structured arms. A second copy instead credited all additional orders to translation in both places. Each passed 21 checks. The research track repeated the count swap across 91 comparable findings. All 91 originals matched the source and all 91 changed copies passed. In 71, 426, 454 and 513 I separately removed all active-limit references. All four copies still passed. Actual references were present.
+
+**Decision rules.** I independently inverted the primary objective in all 121 proposed tests on copies. The unchanged requests call for lower cost in 119 and more qualified outcomes in two. Every reversed statement still passed with the protected metric intact. The original statements all used the correct direction. Also reject a fictitious deadline on a budget-only quote and an invented quote ID on a signed schedule. `code/evaluation/comparisons.py` checks the success event, secondary operator and threshold but misses the primary direction. Add paired pass and fail tests for both objectives, then require a genuine difference between arms and preservation of fixed cues.
+
+**Acceptance.** Check prose and citation numbers against source-derived arm facts. Generate the attribution statement from verified differences and assignment. Require the specific applicable limit or quote reference when it determines the choice. Check `code/evaluation/claims.py`, `code/evaluation/comparisons.py` and `code/evaluation/sources.py`, plus `code/specialists.py` and the prose renderer. Keep a correctly isolated translation in 640, a whole-ad result in 641 and a genuinely conditional future action. Reject coordinated misstatements, including paraphrases. Expected inference cost is zero for new deterministic checks. Rerun drafts if prompts change.
+
+## Priority 2 · Enforce each signed condition before spending
+
+**Contract controls.** [The commercial audit](03-commercial-terms.md) found shared blind spots in the planner and evaluator. A paraphrase of the 12% market ceiling in 442 allowed a bundle to be replaced with a standalone buy forecasting 15% in Seattle. The correct decision still holds $20. In 523 one reworded cap revision permitted $15 too much. Negating a bound in 642 left the agent relying on the unconfirmed guarantee. Test both presence and meaning, including revision scope and negation. Reject unresolved terms or withhold the affected option. In 121 swap the position of the fee amount and label. In 426 keep a signature date but remove the authorized start. A signature alone cannot schedule a test. Add controls for these boundary cases before extending the grammar.
+
+**Creative controls.** For 326, remove the line containing the checklist from ad_61 on a copy, retain the scheduled-preview text and call `prepare_creative` followed by `plan` with the original observations. It still books $135. In the inverse control, adding a checklist to the calendar-only version in 599 correctly holds $135. For 303, swap the first two media paths on a copy and preserve the full gallery. The first multicolour card (local `dataset/media/dailyobjects/stack-leatherette-fit-and-finish-2566306807184176-01.jpg`) becomes a single-colour close-up (local `dataset/media/dailyobjects/stack-leatherette-fit-and-finish-2566306807184176-02.jpg`). I verified both images. The modified gallery still receives $150 despite the required cover order.
+
+**Acceptance.** In `code/placement.py` test the preview and checklist separately, then verify the cover cue on card one and the required later detail on a different card. Check the actual evidence for each in the audit. Original 326, 599, 303 and 188 must retain their booking. Missing required evidence must block that option. Avoid matching on case or file names. A stricter perception threshold can increase false holds. Prefer narrowly defined observable evidence over global retuning. Measure any additional visual inference.
+
+**Secondary controls.** [The media review](02-blind-creative.md) found an additional two-error path in 86. Losing one relevant frame led to a hold, then an erroneous face observation on the pack shot made the excluded version eligible for $160. Test both errors together and separately against the original rider and pack. For 388 and 455 check the actual rendered line break at relevant widths. At some widths the two arms look identical, or a final eligibility condition can fall below the preview. In 394 preserve the pickup selector. Do not infer additional marketing lift from the edit.
+
+## Priority 3 · Reject incomplete or ambiguous replay inputs
+
+**Altered-input exposure.** [The integrity report](04-replay-and-tools.md) shows a standalone audit that accepts 499 cases and a separate packaging check that rejects them. The unmodified run contains 500 cases and has no conflicting duplicated model evidence. On changed copies, trace order could determine the reused answer or scene score. A perturbed frame moved a $150 recommendation from a buy to a hold. A downstream feasibility failure happened to catch that path.
+
+**Acceptance.** For the full-run command, compare unique IDs with the source set. Identify intentionally limited checks as subsets. At replay ingestion, repeated keys must agree on the decision-relevant payload. Reject conflicts in either order and identify the offending records. A reversed equivalent trace must still reproduce the original bytes. Avoid comparing per-call usage metadata that legitimately differs on cache hits. Target `code/evaluation/main.py`, `code/main.py` and `code/specialists.py`. No extra inference should be necessary.
+
+## What to keep
+
+- Keep the deterministic allocation and explicit test ledger until a better admissible purchase is demonstrated. A test that fits the balance can still be too late or too small.
+- Keep role-specific usage measurements. The [offline comparison](04-replay-and-tools.md) found that bypassing the critique with other filters active added six hypotheses and moved no money. That role accounts for 24,625 of 51,317 text tokens. Have a reviewer compare the six differences blind for accuracy, specificity and client usefulness before removing or expanding the critic. Spending invariance is expected because drafting follows the purchase.
+- Preserve the original log and agent history. Keep public examples as research, never as substitutes for December terms. An example from a different edition cannot establish December scoring weights or a first-place strategy.
+
+## Stop and retest
+
+Use [the bounded correction handoff](../06-correction-and-freeze.md) after selecting a scope. Start with the wording and verification checks. Add isolated controls for each changed rule. Preserve both original correct recommendations and valid conditional language. For any booking change, require source IDs, a new admissible choice and a complete cent reconciliation per affected request. Repeat the worked run, full scored audit, regression suite, negative controls, independent optimizer and offline replay. Regenerate with the pinned models if any prompt or observation changes. Record all differences and fresh usage before considering a replacement.
+
+Do not open another unrestricted review cycle or rewrite working components for a past rubric. Reopen a frozen decision only for a source-backed contradiction, a reproducible false pass or a measured improvement under identical controls. The local reports and this memo leave the source, existing CSV and official artifacts intact.

@@ -2,6 +2,7 @@
 /runs/
 /log.txt
 /agent-trace/
+/personal/
 *.zip
 /output.csv
 .env

@@ -40,6 +40,8 @@ The Google and Kantar video guide treats attention and the next action as creati
 
 **Check.** Worked case 34 asks about the opening versus a later selector. Cases 71 and 192 have opposite placement instructions for two windows of the same source video. **tests/test_clearance.py** removes required caption evidence and substitutes a different still in 409. Both mutations must withhold the booking. A replay reuses visual observations, so original media still merits review.
 
+An approval can name several required elements. Check the scheduled preview and checklist separately in 326. For a gallery in 303, check the multicolour cover on the first card and the in-hand detail on a later card. For the commuter in 86, require both a direct match on the product being held and evidence of the rider in the preceding second of the served cut. The two observations are correlated and the score margins are heuristic. **tests/test_asset_review.py** removes mandatory cues and introduces a false face detection on the pack.
+
 ## Price the trial and ask what it could teach
 
 Microsoft’s experimentation guidance connects a falsifiable change with a suitable assignment unit, an outcome and guardrails. **design.commission** specifies disjoint arms and a decision rule. **trials.assess_trial** prices both arms, adds one-time fees once and checks the remaining balance without reducing it. Delivery days round up and the reporting lag follows the last delivery. [Microsoft Research on experiment design](https://www.microsoft.com/en-us/research/articles/patterns-of-trustworthy-experimentation-pre-experiment-stage/)

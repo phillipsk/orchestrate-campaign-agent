@@ -62,7 +62,9 @@ Of the 145 partial bookings, 125 hit a placement, scope or capacity ceiling, nin
 
 Of 20 priced tests, 12 fit the remaining balance. Six include signed schedules and three clear budget, inventory and timing together. In case 426 the $46 quote exactly fits the $46 balance, but the claims report arrives a day late. The balance remains $46.
 
-**Local validation** passed all 37 worked examples and 500 scored requests on the implemented checks. A second solver found no better eligible allocation for the 478 divisible requests. The evaluator separately checked the 22 discrete decisions. All 8,230 deliberate corruptions across 51 categories were rejected. These figures measure internal consistency and regression coverage. They cannot establish an official score or future campaign lift.
+**Measure what the client actually asked.** CHAGEE credits orders for either featured drink. The creative question in cases 122 and 446 concerns oolong specifically. A campaign could improve from ten to twelve orders while oolong falls from eight to six. The proposed test keeps the campaign rule for switching ads and records fulfilled orders containing oolong separately in each arm. Without that split, the product question remains open.
+
+**Local validation** passed all 37 worked examples and 500 scored requests on the implemented checks. A second solver found no better eligible allocation for the 478 divisible requests. The evaluator separately checked the 22 discrete decisions. All 8,963 deliberate corruptions across 61 categories were rejected. These include 91 cases where the same incorrect counts appeared in both a conclusion and its citation. These figures measure internal consistency and regression coverage. They cannot establish an official score or future campaign lift.
 
 ## Reproduce the CSV
 
@@ -92,7 +94,7 @@ The live run writes `runs/output.csv`, `runs/scored.json` and `runs/evaluation/`
 | `evaluation/scored_traces.jsonl` | Retrieved records, frame observations, model calls, decisions and checks |
 | `evaluation/usage_report.md` | Model calls, tokens by role, per-request averages and estimated metered cost |
 
-The measured run used **201 Qwen calls, 11 SigLIP batches and 305 distinct visual inputs**. Vision ran three requests per input. Reusing 68 language responses saved repeated calls. The total was **51,317 text tokens**, or **102.63 per request**, with **$0 metered inference charges**. Hardware, energy and development conversations are excluded. Greedy decoding, pinned weights and caching reduce variation. Vision versions, frame decoding and hardware arithmetic can still affect fresh inference.
+The measured run used **163 Qwen calls, 11 SigLIP batches and 317 distinct visual inputs**. Vision ran three requests per input. The agent reused 56 language responses. Rules screen drafts for unsupported claims before model review. Across 121 proposed tests, 72 drafts reached review and 66 retained a hypothesis. The total was **40,467 text tokens**, or **80.93 per request**, with **$0 metered inference charges**. Hardware, energy and development conversations are excluded. Greedy decoding, pinned weights and caching reduce variation. Vision versions, frame decoding and hardware arithmetic can still affect fresh inference.
 
 ### Challenge the result
 
@@ -112,10 +114,12 @@ To compare against the 37 worked examples, use live inference on all sample requ
 python3 code/evaluation/main.py runs/sample.json --dataset dataset --worked-samples
 ```
 
-The sample comparison checks allocation amounts and placements, balances, metric values and units, applicable worked fields, creative base ads, test IDs, statuses and specified prices. The scored set contains additional rule families. The focused tests and altered traces probe those directly.
+The sample comparison checks allocation amounts and placements, balances, metric values and units, applicable worked fields, creative base ads, test IDs, statuses and specified prices. The scored set contains additional rule families. The focused tests and altered traces probe those directly. The evaluator expects exactly one record per scored request by default. Use `--subset` for an intentionally limited scored audit. Conflicting observations for a repeated prompt or frame invalidate replay.
 
 <!-- checkout-only -->
 ### Explore the private checkout
+
+Start with the [running project context](PROJECT_CONTEXT.md) and the [correction and verification report](HANDOFFS/results/06-correction-and-freeze.md). The [agent handoffs and research index](HANDOFFS/README.md) links each prompt to its evidence, including the [earlier independent findings](PEER_REVIEW_FINDINGS.md). These engineering records stay in the private repository and outside the portable package.
 
 Run both live commands, start `python3 dashboard/server.py`, then open the [local dashboard](http://127.0.0.1:8765/). Inspect the decision, original creative, experiments, evidence and checks for any request. The server binds to loopback. The dashboard and project history are checkout tools.
 

@@ -1,6 +1,6 @@
 # Campaign agent working record
 
-**Updated December 12, 2026.** Start with the [README](../README.md), then the [decision records](adr/README.md) and [next review](../review/NEXT_PASS.md). The December problem statement, JSON field guide and client records in the adjacent official checkout govern the answer. The previous review brief and [counterexamples](../review/COUNTEREXAMPLES.md) describe the earlier implementation.
+**Updated December 12, 2026.** Start with the [running context](../PROJECT_CONTEXT.md), [README](../README.md) and [latest verification](../HANDOFFS/results/06-correction-and-freeze.md). The December problem statement, JSON field guide and client records in the adjacent official checkout govern the answer. The previous review brief and [counterexamples](../review/COUNTEREXAMPLES.md) describe the earlier implementation.
 
 ## What counts as progress
 
@@ -43,6 +43,17 @@ The review reproduced specific failures by changing source terms, observations o
 
 ## Verification record
 
+### December 12 · Accepted implementation `cffa79f`
+
+Four [independent reports](../HANDOFFS/README.md) and the [stage 05 recommendation](../HANDOFFS/results/05-synthesis.md) informed a single correction pass. The [stage 06 record](../HANDOFFS/results/06-correction-and-freeze.md) gives the measurements, source revisions and rollback. [ADR 0004](adr/0004-run-integrity.md) covers run validation and the order of language calls.
+
+- New CSV SHA-256 `28e5dae7fabc4dd5bf6e1c29801dba79c82c9577be60be2b58198dfd567f2430`. Evidence or proposal wording changed in 30 plans. Every ad, scope, amount and unallocated balance matched the prior run.
+- 500 scored decisions, 37 worked cases and 69 focused tests passed. All 8,963 altered plans across 61 categories failed as intended. The budget solver matched the eligible optimum in all 478 divisible cases. The other 22 use discrete terms.
+- Visual inputs rose from 305 to 317. Screening drafts before model review and refining the prompts reduced live language calls from 201 to 163. Text use fell from 51,317 to 40,467 tokens. Metered inference charges remained $0.
+- The pilot and final live CSVs matched. Live inference from the extracted package and replays with the original and reversed trace order reproduced the same CSV. The original data, runs, log and local package stay out of Git. The adjacent official root artifacts predate this candidate.
+
+### Earlier control
+
 **Accepted source checkpoint `b21e158`** with README and packaging updates following it. The official inputs came from the adjacent December checkout at `44cc3a7`. The private dashboard reads the current run from `runs/`. Source control excludes all inputs, generated answers and model traces.
 
 - Both fresh full runs and an extracted-archive replay produced identical CSV bytes on this Mac. SHA-256 was `5b8d3bd4ce39b003d8f8cdd69b6c0071925731dde33b15bdeb2926d89c2f06e8`. This is evidence for the tested runtime only.
@@ -65,3 +76,4 @@ Append a row for each candidate. Preserve the control run and report changes by 
 | Dec 12 · first integrated pass | A weak relative visual match can clear the wrong asset. | 71, 192, 409 and 513 | Absolute checks protect the original choices. The pilot also surfaced a PDF-cover parsing failure and two peer wording failures. | Fix the cue and wording, regenerate, and replay. |
 | Dec 12 · `780b262`, `e291481` | Opposite word order in a proposed experiment could survive verification. | Two ordering controls and all 121 proposals | The initial corruption suite accepted two reversed orders. The revised suite rejects them and the additional controls. | Keep the order check. It recognizes the report format. |
 | Dec 12 · `b21e158` | A date unrelated to test delivery can cause an erroneous launch. Store citations also quoted an irrelevant OCR fragment. | 138 vs 426, 333, 515, 595, 638 and 639 | In an altered 426 both planner and verifier had allowed a late test. The corrected date logic defers it. Store references now show the postal lines. No original dollar changed. | Accept. Next, blind review of restricted assets. Reopen only on a concrete decision or claim error. |
+| Dec 12 · `cffa79f` | A claim and citation could agree while both contradicted the source. The product question, prepared controls and approval cues were ambiguous. | 86, 122, 303, 326, 374, 426, 446, 454, 455, 598, 640 and 641 | Correct proposals, verify original arm counts and signed terms, require each cue and check whole-run coverage. All 500 ledgers retained. | Freeze. Review unfamiliar terms, new assets or independently demonstrated errors. |
