@@ -1,0 +1,9 @@
+/dataset
+/runs/
+/log.txt
+/agent-trace/
+*.zip
+/output.csv
+.env
+.venv/
+__pycache__/

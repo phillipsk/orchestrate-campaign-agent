@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campaign allocation dashboard</title>
+<style>
+  :root { font: 16px system-ui, sans-serif; color: #172e2a; background: #f4f6f1; }
+  body { margin: 0 auto; max-width: 1050px; padding: 3rem 1.25rem; }
+  h1 { margin: 0 0 .4rem; font-size: clamp(2rem, 6vw, 3.5rem); letter-spacing: -.05em; }
+  h2 { margin: 0 0 .75rem; }
+  .summary, article { background: white; border: 1px solid #cfdbd2; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
+  label { display: inline-block; margin: .5rem 0; }
+  select, button { font: inherit; padding: .45rem .7rem; border: 1px solid #768e83; border-radius: 6px; color: inherit; background: white; }
+  button { cursor: pointer; }
+  .bar { display: flex; height: 16px; border-radius: 8px; overflow: hidden; background: #dbe5db; margin: .8rem 0; }
+  .allocated { height: 100%; background: #18735e; }
+  .scroller { overflow: auto; }
+  table { border-collapse: collapse; width: 100%; text-align: left; }
+  th, td { padding: .65rem; border-bottom: 1px solid #e1e8e1; }
+  td { white-space: nowrap; }
+</style>
+<h1>Campaign allocations</h1>
+<p>Sample baseline · cutoff and budget checks</p>
+<div class="summary" id="summary" role="status">Loading sample run…</div>
+<label for="case">Sample case</label>
+<select id="case"></select>
+<button id="refresh" type="button">Reload run</button>
+<article id="details" hidden>
+  <h2 id="heading"></h2>
+  <p id="question"></p>
+  <div class="bar" aria-hidden="true"><div class="allocated" id="bar"></div></div>
+  <p id="budget"></p>
+  <p id="evidence"></p>
+  <div class="scroller"><table>
+    <thead><tr><th>Scope</th><th>Ad</th><th>Cost per outcome</th><th>Secondary</th><th>Limit</th><th>Allocation</th></tr></thead>
+    <tbody id="metrics"></tbody>
+  </table></div>
+</article>
+<script>
+  const byId = id => document.getElementById(id);
+  const currency = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
+  let records = [];
+  function render() {
+    const record = records.find(row => row.request.case_id === byId("case").value);
+    byId("details").hidden = !record;
+    if (!record) return;
+    const {request, plan, evidence, checks} = record;
+    const spent = plan.allocations_json.reduce((sum, item) => sum + item.allocation_usd, 0);
+    const total = Number(request.budget_usd);
+    byId("heading").textContent = request.case_id + " · " + request.campaign_id;
+    byId("question").textContent = request.question;
+    byId("budget").textContent = currency.format(spent) + " allocated · " +
+      currency.format(plan.unallocated_budget_usd) + " unallocated";
+    byId("bar").style.width = (total > 0 ? 100 * spent / total : 0) + "%";
+    byId("evidence").textContent = "Cutoff " + request.as_of + " · " + evidence.deliveries.length +
+      " delivery records · " + new Set(evidence.comparisons.map(row => row.comparison_id)).size +
+      " comparison records grouped by test · " + (checks.budget_reconciles && checks.evidence_at_cutoff ? "both pilot checks passed" : "pilot check failed");
+    const body = byId("metrics");
+    body.replaceChildren();
+    for (const metric of plan.decision_metrics_json) {
+      const allocation = plan.allocations_json.find(item => item.scope.scope_id === metric.scope.scope_id &&
+        item.ad_variant_id === metric.ad_variant_id);
+      const {primary, secondary} = metric;
+      const values = [metric.scope.scope_id, metric.ad_variant_id,
+        primary.value === null ? primary.status : currency.format(primary.value),
+        secondary.value === null ? secondary.status : secondary.value.toFixed(2) + "%",
+        secondary.meets_limit === null ? "Unknown" : secondary.meets_limit ? "Pass" : "Fail",
+        currency.format(allocation?.allocation_usd ?? 0)];
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = value;
+    }
+  }
+  async function load() {
+    try {
+      const response = await fetch("/sample.json");
+      if (!response.ok) throw new Error("Missing sample run");
+      records = await response.json();
+      const prior = byId("case").value;
+      byId("case").replaceChildren(...records.map(row => new Option(row.request.case_id, row.request.case_id)));
+      if (records.some(row => row.request.case_id === prior)) byId("case").value = prior;
+      const passing = records.filter(row => Object.values(row.checks).every(Boolean)).length;
+      byId("summary").textContent = records.length + " cases run · " + passing +
+        " passed both pilot checks · 0 model calls";
+      render();
+    } catch {
+      records = [];
+      render();
+      byId("summary").textContent = "Sample run unavailable. Run python3 code/main.py --limit 37, then reload.";
+    }
+  }
+  byId("case").addEventListener("change", render);
+  byId("refresh").addEventListener("click", load);
+  load();
+</script>
+</html>
