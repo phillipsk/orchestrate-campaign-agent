@@ -94,8 +94,16 @@ class AuditDataset:
             )
         outcomes = [r for r in row["outcome_reports"] if r["stage"] == "outcome"
                     and r["event"] == request["success_event"]]
-        if "signed seven-day reconciliation" in request["question"].lower():
-            outcomes = [r for r in outcomes if "signed seven-day" in (r["measurement_definition"] or "").lower()]
+        # A later dashboard refresh cannot supersede a required signed series.
+        question = request["question"].lower()
+        if (re.search(r"\bsigned\b", question) and "reconcil" in question
+                and re.search(r"\b(?:7|seven)\W+days?\b|\bweek(?:ly)?\b", question)):
+            outcomes = [
+                r for r in outcomes
+                if re.search(r"\bsigned\b", r["measurement_definition"] or "", re.I)
+                and re.search(r"\b(?:7|seven)\W+days?\b|\bweek(?:ly)?\b", r["measurement_definition"] or "", re.I)
+                and "reconcil" in (r["measurement_definition"] or "").lower()
+            ]
         secondary = [r for r in row["secondary_reports"] if r["metric"] == request["secondary_metric"]]
         row["outcome"] = outcomes[-1] if outcomes else None
         row["secondary"] = secondary[-1] if secondary else None

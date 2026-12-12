@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+from typing import TypedDict
 
 
 DATABASES = (
@@ -19,33 +20,100 @@ def open_dataset(dataset):
     return connection
 
 
-def requirements(request):
-    """Read contract values from the dated account note, including coordinated price lists."""
-    text = request["question"]
-    minimum = re.search(r"at least (\d+) confirmed outcomes", text, re.I)
-    shared = re.search(r"shared cap covers ([^.]+?) together", text, re.I)
-    caps = re.findall(r"shared cap published and effective on ([\d-]+) (?:is|was) \$([\d.]+)", text, re.I)
-    current = max(((date, value) for date, value in caps if date <= request["as_of"]), default=None)
+class Terms(TypedDict):
+    minimum_outcomes: int
+    shared_ads: list[str]
+    shared_cap_usd: float | None
+    unit_values: dict[str, float]
+    market_limit_pct: float | None
+    misroute_audit: dict[str, int] | None
+    zero_misroutes: bool
+    signed_reconciliation: bool
+    fixed_options: bool
+    unresolved: str
+
+
+def _shared_budget(sentences, cutoff):
+    """Read a group and its dated revisions. A budget or a test price elsewhere is unrelated."""
+    group = re.compile(
+        r"\b(?:(?:shared|combined|joint|pooled|aggregate)|share (?:one|a)) "
+        r"(?:(?:spending|spend|budget) )?(?:cap|limit|ceiling)\b"
+    )
+    ads, revisions = [], []
+    found = False
+    for sentence in sentences:
+        if group.search(sentence):
+            found = True
+            ads.extend(re.findall(r"\bad_\d+\b", sentence))
+        elif not (found and re.match(r"(?:it |the cap |the limit )?(?:effective|revised|updated)\b", sentence)):
+            continue
+        # Accept either date-before-price or price-before-date lists. Keep the
+        # order of the pairs, then choose by date, never by price or text order.
+        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", sentence)
+        prices = re.findall(r"\$(\d+(?:\.\d+)?)", sentence)
+        if len(prices) != len(dates):
+            return [], None, "shared ceiling has ambiguous effective dates or prices"
+        revisions.extend((day, float(value)) for day, value in zip(dates, prices) if day <= cutoff)
+    if not found:
+        return [], None, ""
+    members = list(dict.fromkeys(ads))
+    current = max((day for day, _ in revisions), default=None)
+    amounts = {value for day, value in revisions if day == current}
+    if len(members) < 2 or len(amounts) != 1:
+        return members, None, "shared ceiling lacks a unique current amount or group"
+    return members, amounts.pop(), ""
+
+
+def _routing_bound(text):
+    # A request for a worst case is insufficient. Establish the actual bound
+    # from a fixed denominator and an explicit one-error-per-open-record rule.
+    cohort = re.search(r"fixed (\d+)[ -]\w+ cohort[: ,]+(\d+) (?:have been |were |are )?adjudicated", text)
+    known = re.search(r"(\d+) misroutes? among (?:the )?(\d+)", text)
+    if not (cohort and known and re.search(r"(?:at most|no more than) (?:one|1) misroute", text)):
+        return None
+    total, resolved = map(int, cohort.groups())
+    count, reviewed = map(int, known.groups())
+    if 0 <= count <= resolved == reviewed <= total and total > 0:
+        return {"total": total, "adjudicated": resolved, "known": count}
+    return None
+
+
+def _signed_week(text):
+    return bool(re.search(r"\bsigned\b", text)
+                and re.search(r"\breconcil\w*\b", text)
+                and re.search(r"\b(?:(?:seven|7)[ -]days?|(?:one[ -])?week(?:ly)?)\b", text))
+
+
+def requirements(request) -> Terms:
+    """Extract dated commercial terms separately from rollout and experiment prices."""
+    text = request["question"].casefold().replace("‑", "-")
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    minimum = re.search(r"(?:at least|minimum of|no fewer than) (\d+) confirmed outcomes", text)
+    members, cap, unresolved = _shared_budget(sentences, request["as_of"])
     values = {}
-    terms = re.findall(r"contribution terms published and effective on ([\d-]+) are (.+?)(?:\.\s|$)", text, re.I)
+    terms = re.findall(r"contribution terms published and effective on ([\d-]+) are (.+?)(?:\.\s|$)", text)
     for date, clause in sorted(terms):
         if date <= request["as_of"]:
             for amount, ad in re.findall(r"\$(\d+(?:\.\d+)?) (?:per qualifying unit )?for (ad_\d+)", clause):
                 values[ad] = float(amount)
-    market_limit = re.search(r"([\d.]+)% [\w -]+ cap in every funded market", text, re.I)
-    cohort = re.search(r"fixed (\d+)-\w+ cohort:\s*(\d+) have been adjudicated", text, re.I)
-    known = re.search(r"audit handoff records (\d+) misroutes?", text, re.I)
-    audit = None
-    if cohort and known and "worst-case" in text.lower():
-        audit = {"total": int(cohort[1]), "adjudicated": int(cohort[2]), "known": int(known[1])}
+    fixed = bool(re.search(r"fixed booking options|booking options .*cannot be prorated|bundle overlaps", text))
+    market_limit = None
+    if fixed:
+        for sentence in sentences:
+            if re.search(r"\b(?:every|each|per|any)[ -](?:\w+ )?market\b", sentence):
+                rates = re.findall(r"(\d+(?:\.\d+)?)\s*%", sentence)
+                if len(rates) != 1:
+                    unresolved = "market-specific limit is ambiguous"
+                else:
+                    market_limit = float(rates[0])
     return {
         "minimum_outcomes": int(minimum[1]) if minimum else 1,
-        "shared_ads": re.findall(r"ad_\d+", shared[1]) if shared else [],
-        "shared_cap_usd": float(current[1]) if current else None,
-        "unit_values": values,
-        "market_limit_pct": float(market_limit[1]) if market_limit else None,
-        "misroute_audit": audit,
-        "zero_misroutes": "zero live-mode misroutes" in text.lower(),
+        "shared_ads": members, "shared_cap_usd": cap, "unit_values": values,
+        "market_limit_pct": market_limit,
+        "misroute_audit": _routing_bound(text),
+        "zero_misroutes": bool(re.search(r"\b(?:zero|no|0) live[ -]mode misroutes?", text)),
+        "signed_reconciliation": any(_signed_week(sentence) for sentence in sentences),
+        "fixed_options": fixed, "unresolved": unresolved,
     }
 
 
@@ -53,7 +121,7 @@ def latest(reports, field, value):
     return next((row for row in reversed(reports) if row[field] == value), None)
 
 
-def attach_reports(connection, request, delivery):
+def attach_reports(connection, request, delivery, rules):
     args = delivery["delivery_id"], request["as_of"]
     history = [dict(row) for row in connection.execute("""
         SELECT * FROM outcome_reports WHERE delivery_id = ? AND reported_on <= ?
@@ -68,10 +136,10 @@ def attach_reports(connection, request, delivery):
         ORDER BY segment_start_ms, segment_end_ms, reported_on
     """, args)]
     outcomes = [row for row in history if row["stage"] == "outcome"]
-    if "signed seven-day reconciliation" in request["question"].lower():
+    if rules["signed_reconciliation"]:
         outcomes = [
             row for row in outcomes
-            if "signed seven-day reconciliation" in (row["measurement_definition"] or "").lower()
+            if _signed_week((row["measurement_definition"] or "").casefold())
         ]
     if delivery["ad_source"] == "peer":
         outcome = outcomes[-1] if outcomes else None
@@ -91,6 +159,7 @@ def retrieve(connection, request, briefs):
     case = request["case_id"]
     # Restrict peer evidence to the cited extract or named peer. A peer is never a rollout candidate.
     references = set(re.findall(r"\bdelivery_\d+\b", request["question"]))
+    rules = requirements(request)
     clients, peers = [], []
     rows = connection.execute("""
         SELECT d.*, s.eligible, s.max_spend_usd AS scope_cap, s.country, s.region, s.audience,
@@ -104,9 +173,9 @@ def retrieve(connection, request, briefs):
     """, (request["campaign_id"], cutoff, case))
     for row in rows:
         if row["ad_source"] == "campaign":
-            clients.append(attach_reports(connection, request, row))
+            clients.append(attach_reports(connection, request, row, rules))
         elif row["delivery_id"] in references or row["brand"].casefold() in request["question"].casefold():
-            peers.append(attach_reports(connection, request, row))
+            peers.append(attach_reports(connection, request, row, rules))
     peers.sort(key=lambda row: row["delivery_id"] not in references)
     comparisons = connection.execute("""
         SELECT t.* FROM ab_tests t JOIN delivery_report d USING (delivery_id)
@@ -131,7 +200,7 @@ def retrieve(connection, request, briefs):
     # Superseded provisional clearances remain in the trace but cannot constrain current spend.
     active = {(row["scope_id"], row["ad_id"]): row for row in limits}
     return {
-        "brief": briefs.get(request["campaign_id"]), "requirements": requirements(request),
+        "brief": briefs.get(request["campaign_id"]), "requirements": rules,
         "deliveries": clients, "peer_deliveries": peers,
         "comparisons": [dict(row) for row in comparisons],
         "limits": limits, "active_limits": list(active.values()),

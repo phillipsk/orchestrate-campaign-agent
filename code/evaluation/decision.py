@@ -29,19 +29,26 @@ def metric_key(metric):
 def secondary_result(request, rows):
     reports = [row["secondary"] for row in rows]
     threshold = number(request["secondary_limit_pct"])
-    if any(row and row["numerator"] is None for row in reports):
-        cohort = re.search(r"fixed (\d+)-checkout cohort: (\d+) have been adjudicated", request["question"])
-        known = re.search(r"handoff records (\d+) misroutes", request["question"])
-        if cohort and known and len(rows) == 1 and int(cohort[1]) == reports[0]["denominator"]:
-            size, resolved, count = int(cohort[1]), int(cohort[2]), int(known[1])
+    if any(row is None or (row["numerator"] is None and not row["settles_on"]) for row in reports):
+        return "unavailable", None, None, {}
+    if any(row["numerator"] is None for row in reports):
+        text = request["question"].lower()
+        # Verify the signed counts against both the adjudicated roster and
+        # the report denominator. Do not infer a ceiling from a pending count.
+        size = reports[0]["denominator"]
+        cohort = re.search(r"fixed (\d+)[ -]\w+ cohort\D+(\d+) [^.,]+?adjudicated", text)
+        checked = re.search(r"(\d+) misroutes? among (?:the )?(\d+) adjudicated", text)
+        if (len(rows) == 1 and size and request["secondary_operator"] == "<=" and cohort and checked
+                and re.search(r"(?:no more than|at most) (?:1|one) misroute", text)
+                and size == int(cohort[1]) and int(cohort[2]) == int(checked[2])
+                and 0 <= int(checked[1]) <= int(checked[2]) <= size):
+            count, resolved = map(int, checked.groups())
             upper = Decimal((count + size - resolved) * 100) / size
             return "partial_window", None, upper <= threshold, {
                 "lower_bound": Decimal(count * 100) / size, "upper_bound": upper,
-                "tolerated_additional": int(threshold * size / 100) - count,
+                "tolerated_additional": max(0, int(threshold * size / 100) - count),
             }
         return "pending", None, None, {}
-    if any(row is None for row in reports):
-        return "unavailable", None, None, {}
     denominator = sum(row["denominator"] or 0 for row in reports)
     if denominator == 0:
         return "unavailable", None, None, {}
@@ -53,13 +60,19 @@ def secondary_result(request, rows):
 def net_unit(request, ad):
     if request["outcome_value_usd"]:
         return number(request["outcome_value_usd"])
-    text = request["question"]
-    effective = re.search(r"published and effective on (\d{4}-\d{2}-\d{2})", text)
-    if effective and effective[1] <= request["as_of"]:
-        match = re.search(r"\$([\d.]+) (?:per qualifying unit )?for " + re.escape(ad) + r"\b", text)
-        if match:
-            return number(match[1])
-    return None
+    # Select the most recent applicable price for *this ad*. A future
+    # revision or an unrelated earlier publication does not price this unit.
+    revisions = {}
+    for sentence in re.split(r"(?<=[.!?])\s+", request["question"]):
+        if "contribution terms" not in sentence.lower():
+            continue
+        day = re.search(r"published and effective on (\d{4}-\d{2}-\d{2})", sentence, re.I)
+        if day and day[1] <= request["as_of"]:
+            quote = re.search(r"\$(\d+(?:\.\d+)?) (?:per qualifying unit )?for " + re.escape(ad) + r"\b",
+                              sentence, re.I)
+            if quote:
+                revisions[day[1]] = number(quote[1])
+    return revisions[max(revisions)] if revisions else None
 
 
 def facts(request, rows, limit=None):
@@ -115,6 +128,7 @@ def metrics_match(request, metric, truth):
         and primary["status"] == truth["status"]
         and same_number(primary["value"], truth["primary"])
         and metric["outcomes"] == truth["count"]
+        and metric.get("qualifying_outcomes", truth["count"]) == truth["count"]
         and set(metric["delivery_ids"]) == truth["deliveries"]
         and same_number(metric["spend_usd"], truth["spend"])
         and all(same_number(metric.get("projection", {}).get(k), v) for k, v in truth["projection"].items())
@@ -145,27 +159,70 @@ def fixed_options(request, groups, metrics, amounts, caps):
                for cost, ad, city, count, total, events in standalone]
     options = [combo for size in range(1, len(singles) + 1) for combo in combinations(singles, size)]
     options.append([(pairs[city, ad], int(cost), int(count), *counts[city]) for cost, city, ad, count in bundle])
-    ceiling = re.search(r"(\d+)% uninstall cap in every funded market", text)
-    valid = {}
+    local = [sentence for sentence in re.split(r"(?<=[.!?])\s+", text.lower())
+             if re.search(r"\b(?:per|each|every|any)\W+(?:\w+\s+)?market\b", sentence)]
+    rates = re.findall(r"(\d+(?:\.\d+)?)\s*%", " ".join(local))
+    if local and len(rates) != 1:
+        return False
+    ceiling = number(rates[0]) if rates else None
+    valid = []
     for option in options:
         if sum(x[1] for x in option) > number(request["budget_usd"]):
+            continue
+        if any(not total or not 0 <= events <= total for _, _, _, events, total in option):
             continue
         rate = Decimal(sum(x[3] for x in option) * 100) / sum(x[4] for x in option)
         if rate > number(request["secondary_limit_pct"]):
             continue
-        if any(price > caps.get(key, 0) or (ceiling and events * 100 > int(ceiling[1]) * total)
+        if any(price > caps.get(key, 0) or (ceiling is not None and events * 100 > ceiling * total)
                for key, price, _, events, total in option):
             continue
-        valid[sum(x[2] for x in option)] = {
+        expected = {
             key: {"price_usd": price, "outcomes": count, "numerator": events, "denominator": total,
                   "portfolio_rate": rate, "market_rate": Decimal(100 * events) / total}
             for key, price, count, events, total in option
         }
-    expected = valid[max(valid)] if valid else {}
-    return amounts == {key: x["price_usd"] for key, x in expected.items()} and all(
-        same_number(metrics[key].get("projection", {}).get(field), value)
-        for key, projection in expected.items() for field, value in projection.items()
+        valid.append((sum(x[2] for x in option), expected))
+    if not valid:
+        return not amounts
+    # Ties leave the client more than one optimal booking. Keep all of them.
+    best = max(score for score, _ in valid)
+    return any(
+        score == best and amounts == {key: x["price_usd"] for key, x in expected.items()}
+        and all(same_number(metrics[key].get("projection", {}).get(field), value)
+                for key, projection in expected.items() for field, value in projection.items())
+        for score, expected in valid
     )
+
+
+def shared_limit(request):
+    """Audit price/date adjacency in shared allowance clauses, independent of the plan's extracted terms."""
+    date = r"\b(\d{4}-\d{2}-\d{2})\b"
+    price = r"\$(\d+(?:\.\d+)?)"
+    pattern = re.compile(date + r"[^\d$]{0,35}" + price + "|" + price + r"[^\d$]{0,35}" + date)
+    ads, caps = set(), []
+    active = False
+    for sentence in re.split(r"(?<=[.!?])\s+", request["question"].lower()):
+        if (("$" in sentence or "ad_" in sentence)
+                and re.search(r"\b(?:shared?|combined|joint|pooled|aggregate)\b", sentence)
+                and re.search(r"\b(?:cap|limit|ceiling)\b", sentence)):
+            active = True
+            ads.update(re.findall(r"\bad_\d+\b", sentence))
+        elif not (active and re.match(r"(?:it |the \w+ )?(?:updated|effective|revised)\b", sentence)):
+            continue
+        pairs = pattern.findall(sentence)
+        if len(pairs) != sentence.count("$") or len(pairs) != len(re.findall(date, sentence)):
+            raise ValueError("Inconsistent shared price and date pairs")
+        for before, amount, value, after in pairs:
+            if (before or after) <= request["as_of"]:
+                caps.append((before or after, number(amount or value)))
+    if not active:
+        return set(), number(request["budget_usd"])
+    current = max((day for day, _ in caps), default=None)
+    limits = {amount for day, amount in caps if day == current}
+    if len(ads) < 2 or len(limits) != 1:
+        raise ValueError("Missing or conflicting shared cap")
+    return ads, limits.pop()
 
 
 def check_allocation(request, source, eligibility, plan):
@@ -189,14 +246,9 @@ def check_allocation(request, source, eligibility, plan):
         "confirmed_outcomes": True, "secondary_limit": True, "scope_and_ad_caps": True,
     }
     text = request["question"]
-    minimum = re.search(r"at least (\d+) confirmed outcomes", text)
-    fixed = "fixed booking options" in text
-    shared = re.search(r"shared cap covers (ad_\d+) and (ad_\d+)", text)
-    shared_ads = set(shared.groups()) if shared else set()
-    revisions = [(day, number(cap)) for day, cap in re.findall(
-        r"shared cap published and effective on ([\d-]+) (?:was|is) \$(\d+)", text
-    ) if day <= request["as_of"]]
-    shared_cap = max(revisions)[1] if revisions else budget
+    minimum = re.search(r"(?:no fewer than|at least|minimum of) (\d+) confirmed outcomes", text, re.I)
+    fixed = bool(re.search(r"fixed booking options|bundle projects|booking options .*cannot be prorated", text, re.I))
+    shared_ads, shared_cap = shared_limit(request)
     shared_spend = sum(amount for (_, ad), amount in amounts.items() if ad in shared_ads)
     checks["scope_and_ad_caps"] &= shared_spend <= shared_cap
     scope_spend = defaultdict(Decimal)
@@ -213,8 +265,8 @@ def check_allocation(request, source, eligibility, plan):
         eligible = all(
             row["eligible"] and eligibility.get(row["delivery_id"], {}).get("allowed", True) for row in rows
         )
-        secondary_ok = truth["secondary"][2] is True
-        if "zero live-mode misroutes" in text:
+        secondary_ok = fixed or truth["secondary"][2] is True
+        if re.search(r"\b(?:0|no|zero) live[ -]mode misroutes?", text, re.I):
             for row in rows:
                 audit = [item for item in row["secondary_reports"] if item["metric"] == "live_mode_misrouting_rate"]
                 secondary_ok &= bool(audit and audit[-1]["numerator"] == 0 and audit[-1]["denominator"])
@@ -241,7 +293,7 @@ def check_allocation(request, source, eligibility, plan):
 
     if fixed:
         checks["objective"] = fixed_options(request, groups, metrics, amounts, caps)
-    elif "complete block at its signed amount" in text or "full-budget alternatives" in text:
+    elif bookings or "complete block at its signed amount" in text or "full-budget alternatives" in text:
         best = max((value for value, _ in bookings.values()), default=None)
         checks["objective"] = any(
             value == best and amounts == {key: price} for key, (value, price) in bookings.items()

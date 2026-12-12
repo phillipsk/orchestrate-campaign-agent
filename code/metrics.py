@@ -69,7 +69,7 @@ def measure(rows, request, limit=None, rules=None):
     }
     result = {
         "primary": primary, "secondary": secondary, "spend_usd": float(spend), "outcomes": count,
-        "delivery_ids": [row["delivery_id"] for row in rows],
+        "qualifying_outcomes": count, "delivery_ids": [row["delivery_id"] for row in rows],
     }
     if rules["zero_misroutes"]:
         audits = [latest(row["secondary_reports"], "metric", "live_mode_misrouting_rate") for row in rows]

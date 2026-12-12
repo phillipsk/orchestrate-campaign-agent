@@ -68,6 +68,10 @@ def disqualification(item, evidence):
         return "no usable economic measure"
     if metric["primary"]["name"] == "net_value" and metric["primary"]["value"] <= 0:
         return f"nonpositive net contribution of ${metric['primary']['value']:.2f}"
+    # A signed fixed menu is approved on the projected rollout. Historical
+    # rates remain visible, but do not impose a second per-placement limit.
+    if rules.get("fixed_options"):
+        return ""
     secondary = metric["secondary"]
     if secondary["meets_limit"] is None:
         return secondary["name"].replace("_", " ") + " " + secondary["status"]
@@ -83,7 +87,9 @@ def allocate(placements, request, rules):
     """Record bookings on the placements and return the account-level decision."""
     budget = money(request["budget_usd"])
     feasible = [item for item in placements if not item.exclusion]
-    if "fixed booking options" in request["question"].lower():
+    if rules.get("unresolved"):
+        return f"Request clarification before booking because the {rules['unresolved']}."
+    if rules.get("fixed_options"):
         return allocate_fixed_options(feasible, request, rules)
     if ("full-budget alternatives" in request["question"].lower()
             or "no partial blocks" in request["question"].lower()
@@ -146,25 +152,31 @@ def allocate_fixed_options(placements, request, rules):
     eligible = {(item.market, item.ad): item for item in placements}
     budget = money(request["budget_usd"])
     market_cap = rules["market_limit_pct"]
-    candidates = []
+    candidates, rejected = [], []
     for size in range(1, len(options) + 1):
         for subset in combinations(options, size):
             lines = {key: values for option in subset for key, values in option.items()}
             if len(lines) != sum(map(len, subset)) or not lines.keys() <= eligible.keys():
                 continue
             used = defaultdict(int)
+            violations = []
             for key, (price, _, events, installs) in lines.items():
                 item = eligible[key]
                 if item.room(budget, used[item.scope]) < price:
                     break
-                if market_cap is not None and events * 100 > installs * market_cap:
+                if not 0 <= events <= installs or not installs:
                     break
+                if market_cap is not None and events * 100 > installs * money(market_cap):
+                    violations.append(f"{item.market} at {events}/{installs} ({100 * events / installs:.2f}%)")
                 used[item.scope] += price
             else:
                 cost, orders, events, installs = map(sum, zip(*lines.values()))
                 if cost <= budget and events * 100 <= money(request["secondary_limit_pct"]) * installs:
                     name = "bundle" if any(len(option) > 1 for option in subset) else "standalone bookings"
-                    candidates.append((orders, events, installs, name, lines))
+                    if violations:
+                        rejected.append((orders, name, " and ".join(violations)))
+                    else:
+                        candidates.append((orders, events, installs, name, lines))
     if not candidates:
         return "No complete set of authorized bookings clears all projected limits."
     orders, total_events, total_installs, name, lines = max(candidates, key=lambda option: option[0])
@@ -183,4 +195,11 @@ def allocate_fixed_options(placements, request, rules):
     )
     if market_cap is not None:
         rationale += f" Each market must also stay at or below {market_cap:g}%."
+        if rejected:
+            volume, alternative, breach = max(rejected)
+            if volume > orders:
+                rationale += (
+                    f" The {alternative} would yield {volume} projected orders but exceed "
+                    f"the market limit in {breach}."
+                )
     return rationale
