@@ -92,6 +92,9 @@ def verdict(record):
             recap += f"\n\n{test['comparison_id']} · {test['finding']}"
         else:
             recap += f"\n\nProposed change — {test['arms'][1].rstrip('.')}. {test['decision_rule']}"
+            for key in ("measurement", "preflight"):
+                if test.get(key):
+                    recap += " " + test[key]
     cited = [ref["source_id"] for ref in plan["evidence_refs_json"]]
     return recap + "\n\nEvidence IDs — " + ", ".join(cited)
 

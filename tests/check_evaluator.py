@@ -21,6 +21,11 @@ def mutations(record):
     question = record["request"]["question"]
     yield "empty brief", evidence, {"brief": None}
     yield "missing sources", plan, {"evidence_refs_json": []}
+    if evidence["active_limits"]:
+        active = {limit["limit_id"] for limit in evidence["active_limits"]}
+        yield "missing active limits", plan, {
+            "evidence_refs_json": [r for r in plan["evidence_refs_json"] if r["source_id"] not in active],
+        }
     yield "fabricated source ID", plan["evidence_refs_json"][0], {"source_id": "unknown"}
     yield "invented primary value", plan["decision_metrics_json"][0]["primary"], {"value": -1000000}
     yield "wrong qualifying count", plan["decision_metrics_json"][0], {"qualifying_outcomes": -1}
@@ -71,6 +76,20 @@ def mutations(record):
             break
     for item in plan["comparisons_json"]:
         if item["status"] == "analyzed":
+            counts = re.findall(r"\b(\d+) qualifying outcomes,", item["finding"])
+            if len(set(counts)) == 2:
+                swap = dict(zip(counts, reversed(counts)))
+                def reverse_counts(text):
+                    return re.sub(r"\b(\d+) qualifying outcomes,", lambda m: swap[m[1]] + " qualifying outcomes,", text)
+
+                yield "coordinated arm count swap", plan, {
+                    "comparisons_json": [
+                        dict(t, finding=reverse_counts(t["finding"])) if t is item else t
+                        for t in plan["comparisons_json"]],
+                    "evidence_refs_json": [
+                        dict(r, detail=reverse_counts(r["detail"])) if r["source_id"] == item["comparison_id"] else r
+                        for r in plan["evidence_refs_json"]],
+                }
             if "button change" in item["finding"] and "Translation" in item["finding"]:
                 yield "misattributed translation", item, {
                     "varied": ["caption"], "support": "single change", "held_fixed": ["CTA"],
@@ -79,6 +98,16 @@ def mutations(record):
             yield "false finding", item, {"finding": "Unsupported conclusion."}
             yield "wrong arm membership", item["arm_results"][0], {"delivery_ids": ["unknown"]}
         else:
+            yield "reversed primary objective", item, {
+                "decision_rule": item["decision_rule"].replace("reduces cost", "increases cost").replace(
+                    "increases qualifying outcomes", "reduces qualifying outcomes")}
+            yield "identical treatment", item, {"arms": [item["arms"][0], "B. " + item["arms"][0][3:] + "."]}
+            yield "unsupported product fact", item, {
+                "hypothesis": "Higher contrast may help shoppers notice the popular device."}
+            if "measurement" in item:
+                yield "missing product split", item, {"measurement": "Use overall campaign results."}
+            if "preflight" in item:
+                yield "missing preview", item, {"preflight": ""}
             yield "missing randomization", item, {"assignment": "Choose the most engaged accounts."}
             if "audience-message" in question.lower():
                 yield "wrong message test", item, {"arms": [item["arms"][0], "B. Increase contrast."]}
@@ -107,6 +136,12 @@ def mutations(record):
             approvals[base["delivery_id"]] = {"allowed": False, "reason": "Rejected by placement review."}
             yield "rejected trial base", evidence, {"creative_eligibility": approvals}
         if "estimated_cost_usd" in item:
+            if "slots" in item:
+                yield "invented quote", item, {"quote_id": "ad-limit_999999"}
+            else:
+                yield "invented deadline", item, {"fits_deadline": True}
+            if item.get("setup_fee_usd"):
+                yield "omitted setup fee", item, {"setup_fee_usd": 0}
             yield "false test price", item, {
                 "estimated_cost_usd": .01, "fits_budget": plan["unallocated_budget_usd"] >= .01,
             }
@@ -163,7 +198,10 @@ def main():
                 "reversed scene order", "double modal hypothesis", "missing randomization",
                 "misattributed translation", "wrong message test", "invented peer quotation",
                 "false enrollment claim", "false detectable difference", "wrong creative source",
-                "wrong qualifying count"}
+                "wrong qualifying count", "missing active limits", "coordinated arm count swap",
+                "reversed primary objective", "identical treatment", "unsupported product fact",
+                "missing product split", "missing preview", "invented quote", "invented deadline",
+                "omitted setup fee"}
     print(f"{sum(tested.values()) - sum(accepted.values())}/{sum(tested.values())} rejected "
           f"across {len(tested)} categories on {len(records)} valid controls")
     if required - tested.keys():

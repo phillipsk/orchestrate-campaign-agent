@@ -126,6 +126,10 @@ def targeted_change(request, row, recommendation, cue=None):
         if re.search(pattern, question, re.I):
             return element, instruction
     if recommendation and recommendation["element"] in {"approved placement", "artwork crop"}:
+        if "selector" in recommendation["proposed_change"].casefold():
+            return ("cue prominence",
+                    "Darken only the background behind the pickup-time selector by one exposure step. "
+                    "Preserve the selector pixels, choices, animation, timing and audio.")
         subject = f"the approved detail “{cue}”" if cue else "the required subject in the cited creative"
         return "cue prominence", (f"Increase background contrast around {subject}. "
                                   "Preserve its wording, color, position and duration.")
@@ -140,6 +144,24 @@ def assignment(evidence):
     entity = unit[0].lower() if unit else "person"
     return (f"Randomize each eligible {entity} once, equally across disjoint arms. Deduplicate outcomes "
             "using the brief. Check power for the smallest useful effect before launch.")
+
+
+def product_measurement(request, row):
+    """A named variant can move in the opposite direction to the full featured range."""
+    event = request["success_event"].replace("_", " ")
+    featured = re.search(r"\bfeatured (.+?) order\b", event)
+    if not featured:
+        return None
+    target = re.search(r"\b(?:a|an|the) ([\w-]+) " + re.escape(featured[1]) + r" order\b",
+                       request["question"], re.I)
+    if not target or target[1].lower() == "featured":
+        return None
+    name = target[1]
+    if name.casefold() not in (row["ad_copy"] or "").casefold():
+        return None
+    return (f"Per arm, record the SKU before deduplicating by order ID. Count each fulfilled paid order "
+            f"containing {name} once, including mixed orders. Report cost per such order separately from "
+            f"the campaign switching metric. Without the product split, the {name} question remains unresolved.")
 
 
 def commission(request, evidence, plan, peer, studio, calls):
@@ -164,6 +186,7 @@ def commission(request, evidence, plan, peer, studio, calls):
         cite(plan, source, reference)
     cue = None
     if (studio and base and base.get("element") == "approved placement"
+            and "selector" not in base["proposed_change"].casefold()
             and not re.search(r"suggest one wording|audience.message test|approved language", request["question"], re.I)):
         cue = studio.visible_cue(observation["reason"], calls)
     element, suggestion = targeted_change(request, row, base if base and "element" in base else None, cue)
@@ -176,8 +199,12 @@ def commission(request, evidence, plan, peer, studio, calls):
         order = re.search(r"(?:Show|Place) (.+?)(?: immediately)? before (.+?)[,.]", suggestion)
         if order:
             medium = "scenes" if ".mp4" in row["media_path"] else "caption lines"
-            control = f"Use {ad} with {order[2]} before {order[1]}."
+            control = f"Use a prepared version of {ad} with {order[2]} before {order[1]}."
             suggestion = f"Place {order[1]} before {order[2]}. Swap only those two {medium}."
+            if base:
+                base["reason"] = (f"Use two prepared versions of {ad}. In A put {order[2]} before {order[1]}. "
+                                  f"In B reverse only those two {medium}. Confirm approval and production costs "
+                                  "for the prepared versions before launch.")
     repeat = next((c for c in plan["comparisons_json"] if c.get("support") == "separate cohorts"), None)
     if repeat:
         by_id = {d["delivery_id"]: d for d in evidence["deliveries"]}
@@ -267,6 +294,16 @@ def commission(request, evidence, plan, peer, studio, calls):
                           f"{float(request['secondary_limit_pct']):g}% after both arms settle. Keep A if inconclusive."),
         **feasibility,
     }
+    measurement = product_measurement(request, row)
+    if measurement:
+        test["measurement"] = measurement
+    if element == "line break":
+        test["preflight"] = ("Preview both arms at the actual feed widths and font sizes. Include only layouts "
+                             "where the break changes the rendered lines and both versions show the complete "
+                             "offer and delivery condition. If none qualify, defer.")
+    if element == "cue prominence" and "selector" in change:
+        test["preflight"] = ("Preview the served window in both arms. Confirm the selector, options and timing "
+                             "are identical and only the background behind it differs.")
     if "estimated_cost_usd" not in feasibility:
         test["funding_status"] = "Future proposal. Obtain a quote and approval before committing funds."
     if element == "size guidance wording" and all(

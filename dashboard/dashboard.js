@@ -155,6 +155,8 @@ function experiments({plan}, panel) {
       panel.append(list(t.arms));
       if (t.hypothesis) panel.append(node("p", "Hypothesis · " + t.hypothesis));
       panel.append(node("p", t.assignment), node("p", t.decision_rule));
+      if (t.measurement) panel.append(node("p", t.measurement));
+      if (t.preflight) panel.append(node("p", t.preflight));
       if (t.funding_status) panel.append(node("p", t.funding_status, "muted"));
       if (t.estimated_cost_usd != null) panel.append(node("p",
         currency(t.estimated_cost_usd) + " required · " + currency(t.available_for_test_usd) + " available · " +
@@ -269,9 +271,10 @@ async function load() {
     const accepted = decisions.filter(call => call.accepted).length;
     const judgments = tests.filter(t => t.status === "analyzed");
     const count = category => judgments.filter(t => t.support === category).length;
-    byId("method-counts").textContent = decisions.length + " test hypotheses reviewed. " +
-      accepted + " included and " + (decisions.length - accepted) +
-      " withheld after model review and text checks. The designer and reviewer use the same local model with separate prompts.";
+    const drafts = calls.filter(call => call.role === "experiment designer").length;
+    byId("method-counts").textContent = drafts + " drafts. " + decisions.length +
+      " reached model review and " + accepted +
+      " were included. The designer and reviewer use the same local model with separate prompts.";
     byId("support-counts").textContent = judgments.length + " completed comparisons. " +
       count("single change") + " involved a single change, " + count("whole ad") + " compared complete variants, " +
       count("incomplete") + " had incomplete reporting and " + count("separate cohorts") + " required separate cohorts.";

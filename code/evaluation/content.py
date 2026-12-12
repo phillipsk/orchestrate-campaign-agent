@@ -2,6 +2,8 @@
 
 import re
 
+from specialists import grounded_premise
+
 
 PROMISE = re.compile(
     r"\b(?:guarantee[ds]?|guaranteeing|promis(?:e[sd]?|ing)|risk[- ]free|money[- ]back|certain to|"
@@ -87,6 +89,54 @@ def follows_order(question, treatment):
     return len(proposed) == 2 and all(a & b for a, b in zip(requested, proposed))
 
 
+def contrast_supported(request, row, test, edits, approval):
+    """Test the treatment itself, independently of its A/B label and declared variable."""
+    def content(arm):
+        arm = re.sub(r"^\s*(?:arm\s+)?[AB]\s*[.):-]\s*", "", arm, flags=re.I)
+        return " ".join(re.findall(r"\w+", arm.casefold()))
+
+    a, b = map(content, test["arms"])
+    if not a or not b or a == b or b == content(row["ad_copy"] or ""):
+        return False
+    if re.search(r"\b(?:keep unchanged|identical to (?:a|control)|same as (?:a|control))\b", b):
+        return False
+    if any(arm.count("“") != arm.count("”") for arm in test["arms"]):
+        return False
+    treatment = test["arms"][1]
+    variable = test["varied"][0].casefold()
+    if variable in {"cue order", "sequence"}:
+        order = re.match(r"B\. Place (.+?) before (.+?)\.", treatment)
+        if not order or content(order[1]) == content(order[2]):
+            return False
+        reverse = content(f"{order[2]} before {order[1]}")
+        if reverse not in a or "prepared" not in a:
+            return False
+        reason = next((edit["reason"] for edit in edits if edit["ad_variant_id"] == row["ad_id"]), "")
+        if reverse not in content(reason) or "existing execution as the control" in reason.casefold():
+            return False
+    preview = test.get("preflight", "").casefold()
+    if variable == "line break":
+        if ("break" not in b or "preview" not in preview or "complete offer" not in preview
+                or "defer" not in preview or "?" not in (row["ad_copy"] or "")):
+            return False
+    if "selector" in approval.casefold() and variable == "cue prominence":
+        if ("selector" not in b or "background" not in b or "preserve" not in b
+                or re.search(r"\b(?:omit|hide|remove|obscure|replace)\b", b)
+                or "selector" not in preview or "preview" not in preview):
+            return False
+    # Check that a more specific customer question is measurable even if the
+    # campaign's qualifying outcome credits an entire range of products.
+    category = re.search(r"featured_(.+)_order$", request["success_event"])
+    if category:
+        product = re.search(r"\b(?:a|an|the) ([\w-]+) " + re.escape(category[1].replace("_", " ")) +
+                            r" order\b", request["question"].lower())
+        if product and product[1] != "featured" and product[1] in (row["ad_copy"] or "").lower():
+            note = test.get("measurement", "").casefold()
+            if not all(word in note for word in (product[1], "per arm", "order id", "mixed", "sku", "unresolved")):
+                return False
+    return True
+
+
 def creative_terms(request, evidence, plan):
     rows = [row for row in evidence["deliveries"] if row["eligible"]]
     clearances = evidence.get("creative_eligibility", {})
@@ -118,13 +168,17 @@ def creative_terms(request, evidence, plan):
         if test["base_ad"] not in test["arms"][0] or not draft_supported(test["arms"][0], candidates[0], evidence):
             return False
         treatment = test["arms"][1]
+        approval = clearances.get(candidates[0]["delivery_id"], {}).get("reason", "")
+        if not contrast_supported(request, candidates[0], test, plan["creative_recommendations_json"], approval):
+            return False
         if HOLD.search(treatment):
             return False
         if not follows_order(request["question"], treatment):
             return False
         if "copy" in fixed and re.search(rf"\b{EDIT} (?:the )?(?:headline|copy|caption)\b", treatment, re.I):
             return False
-        if "hypothesis" in test and not draft_supported(test["hypothesis"], candidates[0], evidence):
+        if "hypothesis" in test and (not draft_supported(test["hypothesis"], candidates[0], evidence)
+                                     or not grounded_premise(test["hypothesis"], candidates[0]["ad_copy"] or "")):
             return False
         if not draft_supported(treatment, candidates[0], evidence):
             return False

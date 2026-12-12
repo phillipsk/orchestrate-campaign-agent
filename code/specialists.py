@@ -27,6 +27,21 @@ and action? Reject any invented detail, promise, peer offer, changed eligibility
 or claim of proven results. Output KEEP or REJECT followed by a reason of at most ten words."""
 
 
+def grounded_premise(text, copy):
+    """A hypothetical effect does not authorize new facts about a product or its buyers."""
+    # Sales rankings and social proof require independent data beyond a creative.
+    if re.search(r"\b(?:popular(?:ity)?|best[- ]?sell(?:ing|er)|top[- ](?:selling|rated)|"
+                 r"most (?:chosen|purchased|trusted|preferred)|market leader|in high demand|"
+                 r"customer favou?rite|award[- ]winning|widely (?:used|adopted))\b", text, re.I):
+        return False
+    # A visual sign-off describes the advertised device, not which trade-ins qualify.
+    for claim in re.finditer(r"\b(?:eligible|qualifying|approved|supported)\s+"
+                             r"(?:[\w-]+[ ,]+){0,3}(?:models?|devices?|phones?|handsets?)\b", text, re.I):
+        if claim[0].casefold() not in copy.casefold():
+            return False
+    return True
+
+
 class LocalStudio:
     """Record exact inference usage. Replays are tied to prompt hashes, never case IDs."""
 
@@ -83,18 +98,21 @@ class LocalStudio:
                  and not re.search(r"[$%!?;:]|\b(?:must|without|avoid|change|instead|ignore|previous|"
                                    r"only|budget|offer|price|instruction|approve|approval|slot|"
                                    r"placement|partner|signed|inventory|requires|cleared)\b", response, re.I))
-        trace[-1]["accepted"] = valid
-        return match[0] if valid else None
+        span = match[0] if valid else ""
+        # A model may omit opening punctuation and include surrounding prose.
+        # Select the full quoted label inside the sign-off or abstain.
+        if re.search(r'["“”]', span):
+            label = next((quoted[1] for quoted in re.finditer(r'[“"]([^“”"]+)[”"]', text)
+                          if match.start() <= quoted.start(1) and quoted.end(1) <= match.end()), None)
+            span = label if label and 2 <= len(label.split()) <= 8 else ""
+        trace[-1]["accepted"] = bool(span)
+        return span or None
 
     def draft(self, context, trace, new_brief=False):
         response = self.ask("art director" if new_brief else "experiment designer",
                             BRIEF if new_brief else DESIGNER, context, trace, 25 if new_brief else 55)
         response = re.sub(r"\b(?:may|could|might|would|should)(?:\s+(?:may|could|might|would|should))+\b",
                           "may", response, flags=re.I)
-        if not new_brief:
-            verdict = self.ask("creative reviewer", REVIEWER, dict(context, draft=response), trace, 23)
-            if not verdict.upper().startswith("KEEP"):
-                return None
         text = " ".join(response.strip().split())
         if new_brief:
             text = text.strip('"“”')
@@ -123,4 +141,12 @@ class LocalStudio:
             return None
         if not text.endswith((".", "!", "?", '"', "”")):
             return None
+        if not grounded_premise(text, context["current_copy"]):
+            return None
+        # A deterministic rejection cannot be overturned. Reserve model review
+        # for viable drafts and record the actual vote separately from inclusion.
+        if not new_brief:
+            verdict = self.ask("creative reviewer", REVIEWER, dict(context, draft=response), trace, 23)
+            if not re.match(r"^KEEP\b", verdict, re.I):
+                return None
         return text
