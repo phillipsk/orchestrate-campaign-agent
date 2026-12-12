@@ -43,6 +43,14 @@ The review reproduced specific failures by changing source terms, observations o
 
 ## Verification record
 
+### Portable campaign review
+
+December 12 · `480b603`. The audience dashboard now ships as an optional viewer in the code archive. The [README](../README.md#explore-the-dashboard) explains how to start it. An extracted copy reads the archived scored trace without replay or live inference. A local run takes precedence when it exists. The sample selector is available when a sample run exists. The server listens only on loopback. Original inputs at `dataset/` supply the creative assets.
+
+- The [stage 06 record](../HANDOFFS/results/06-correction-and-freeze.md) identifies the historical 40-file package. The updated 44-file archive has SHA-256 `bdf052fe4c74d464257dea343adaa14195b600e09fd937f0c3277e7d1cfc1eba`. The only changes inside the archive are the README and four viewer files. The accepted CSV digest below is unchanged.
+- A clean extraction replayed the CSV byte for byte with the standard library. All 500 requests, 69 focused tests, 8,963 mutations and 500 ledgers passed their checks. Two additional checkout tests in [check_dashboard.py](../review/check_dashboard.py) cover local run selection, the archived JSONL fallback and the file boundary. Run `python3 -B review/check_dashboard.py` from this checkout.
+- Browser checks covered both layouts at desktop and mobile widths, the full, partial and held filters, guided cases, all five detail views, the methods dialog, deep links and local sample selection. The previous purchase and creative approval rules are unchanged.
+
 ### December 12 · Accepted implementation `cffa79f`
 
 Four [independent reports](../HANDOFFS/README.md) and the [stage 05 recommendation](../HANDOFFS/results/05-synthesis.md) informed a single correction pass. The [stage 06 record](../HANDOFFS/results/06-correction-and-freeze.md) gives the measurements, source revisions and rollback. [ADR 0004](adr/0004-run-integrity.md) covers run validation and the order of language calls.

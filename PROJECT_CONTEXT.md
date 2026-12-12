@@ -1,6 +1,6 @@
 # Are the campaigns working? · Project context
 
-**December 12, 2026 ET · Engineering candidate frozen.** The working source is [phillipsk/orchestrate-campaign-agent](https://github.com/phillipsk/orchestrate-campaign-agent) on `main`. The implementation checkpoint is `cffa79f`. Subsequent documentation commits preserve the review record. [Stage 06](HANDOFFS/results/06-correction-and-freeze.md) gives the exact corrections, verification, limitations and rollback.
+**December 12, 2026 ET · Engineering candidate frozen.** The working source is [phillipsk/orchestrate-campaign-agent](https://github.com/phillipsk/orchestrate-campaign-agent) on `main`. The implementation checkpoint is `cffa79f`. Viewer checkpoint `480b603` adds a portable dashboard and revises the README. The campaign engine and results are unchanged. [Stage 06](HANDOFFS/results/06-correction-and-freeze.md) gives the exact corrections, verification, limitations and rollback.
 
 ## Resume in a new session
 
@@ -34,6 +34,7 @@ Each request has its own cutoff, objective, protected metric, permitted placemen
 | Verified source `b21e158`, review baseline `ae331b2` | 37 worked, 500 scored, 34 focused tests, 8,230 altered copies. CSV `5b8d3bd4ce39b003d8f8cdd69b6c0071925731dde33b15bdeb2926d89c2f06e8`. | Preserve the control and commission independent reviews. |
 | 11:13–11:22 a.m. · stages 01–05 | Six earlier systems, 16 blind creative predictions, 20 blind commercial predictions, 500 reconciled ledgers and actual tool-use tests. | Keep the optimizer. Correct specific client proposals and claims. Close the coverage, verification and clearance gaps. |
 | Stage 06 · `cffa79f` | 30 plans changed in wording or evidence. No placement, dollar, balance or decision metric changed. All 500 ledgers reconciled. | Freeze after the [listed checks](HANDOFFS/results/06-correction-and-freeze.md). Preserve the controls and the engineering record in this private repository. |
+| Reviewer view · `480b603` | The earlier package excluded the viewer. The new archive contains the four dashboard files and opens the included scored trace. | [Verify the portable dashboard](docs/PROJECT_STATE.md#portable-campaign-review). Preserve the original stage 06 package and use the new package for the updated README and case viewer. |
 
 ## What remains uncertain
 
