@@ -1,10 +1,26 @@
-# Are the campaigns working?
+# HackerRank Orchestrate December 2026: Are the Campaigns Working?
 
-**Where should the next dollar go?** A campaign agent for HackerRank Orchestrate’s December 2026 challenge. It reads the brief, performance records and actual creative, then recommends which ad to book, where to run it and how much to spend. Every plan shows the money left and the evidence that could change the decision.
+[![HackerRank Orchestrate 2026: Top 15% Globally](https://img.shields.io/badge/HackerRank_Orchestrate_2026-Top_15%25_Globally-2ea44f)](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil)
+[![Percentile: 85th](https://img.shields.io/badge/Percentile-85th-blueviolet)](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-The verified run covers **500 decisions across 30 clients**. It books the full budget in **351** cases, holds part in **145** and holds all of it in **4**. Each request has its own cutoff, objective, protected metric and balance. Requests can describe alternative choices about the same inventory, so the counts describe decisions and the budgets reconcile per request.
+**Where should the next dollar go?** An autonomous marketing campaign allocation agent and evaluation harness built for the [HackerRank Orchestrate December 2026](https://www.hackerrank.com/hackerrank-orchestrate-december26) AI engineering hackathon, achieving **Top 15% Globally (85th Percentile)** standing ([official leaderboard](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil), [HackerRank profile](https://www.hackerrank.com/profile/phillipskevin386); preliminary standing subject to final leaderboard verification on December 15, 2026).
 
-[See the Starbucks decision](#one-decision-in-30-seconds) · [Replay the CSV](#reproduce-the-csv) · [Open the dashboard](#explore-the-dashboard) · [Check the results](#what-the-latest-run-did) · [See inference costs](#inference-cost)
+The system reads each client brief, queries dated performance records across eight SQLite databases, inspects shipped image and video creative locally, and recommends which ad to book, where to run it, and how much to spend. Every plan reconciles unallocated funds and cites the evidence that could change the decision.
+
+The verified run covers **500 decisions across 30 clients**. It books the full budget in **351** cases, holds part in **145**, and holds all of it in **4**. Each request has its own cutoff, objective, protected metric, and balance. Requests can describe alternative choices about the same inventory, so the counts describe independent decisions and the budgets reconcile per request.
+
+[See the Starbucks decision](#one-decision-in-30-seconds) · [Technical competencies](#technical-competencies) · [Check the results](#what-the-latest-run-did) · [Retrospective and improvements](#architecture-retrospective-and-areas-for-improvement) · [Replay the CSV](#reproduce-the-csv) · [Open the dashboard](#explore-the-dashboard) · [See inference costs](#inference-cost)
+
+## Technical competencies
+
+Every capability below is grounded directly in this repository:
+
+- **Agentic AI engineering and autonomous architecture:** End-to-end decision pipeline separating evidence retrieval (`code/evidence.py`), metric calculation (`code/metrics.py`), creative clearance (`code/placement.py`, `code/scenes.py`), budget optimization (`code/bookings.py`), causal comparison analysis (`code/comparisons.py`), experiment design (`code/design.py`, `code/trials.py`), and client explanation (`code/explanation.py`).
+- **Multimodal AI orchestration at zero metered cost:** Local on-device orchestration combining Apple Vision (`951` requests across `317` distinct visual inputs), `SigLIP` base ONNX (`11` zero-shot scene batches), and `Qwen3-4B-Instruct-2507-4bit` (`164` calls, `41,057` text tokens total, `82.11` tokens per request, `$0` metered inference cost).
+- **Context engineering and multi-agent cost discipline:** Role-scoped handoffs and blind independent review tracks (`HANDOFFS/01` through `06`, `PEER_REVIEW_FINDINGS.md`, `docs/PROJECT_STATE.md`) that distribute specialized audits across isolated sessions to contain context size and minimize token waste.
+- **Agent harness engineering and evaluation-driven development:** Independent verification harness (`code/evaluation/`) validating all `500` scored requests, `37` worked samples, `80` unit tests, `500` independent budget ledgers (`review/check_budgets.py`), `9,001` rejected adverse mutations across `63` categories (`tests/check_evaluator.py`), and byte-identical replay in forward and reverse trace order.
+- **System design and explicit architectural trade-offs:** Recorded in [architecture decision records](docs/adr/README.md) (`0001` through `0004`), separating probabilistic visual perception and post-booking drafting from deterministic decimal financial accounting.
 
 ## One decision in 30 seconds
 
@@ -109,6 +125,16 @@ Replay checks that the original data and recorded observations reproduce the sam
 | Metered inference charges | $0 | $0 |
 
 The updated run used 590 additional text tokens (1.5%) across the same 500 requests. Of 121 proposed tests, 74 drafts reached model review including reuse and 67 retained a hypothesis. The run reused 57 language responses and recorded 38,149 input and 2,908 output tokens, including SigLIP text queries. Vision made 951 requests across 317 inputs and exposes no token count. Metered charges averaged $0 per request. Hardware, electricity and development conversations are outside that total.
+
+## Architecture retrospective and areas for improvement
+
+Strict technical review of the submitted system identified five concrete engineering boundaries and opportunities to strengthen production reliability and explainability:
+
+1. **Fail-open risk on unrecognized free-text contract caps (`code/evidence.py`):** Directive parsing in `requirements()` and `_shared_budget()` fails closed (`unresolved`) only after a recognized trigger phrase matches and the clause cannot be parsed cleanly. If a client phrases a budget cap or market ceiling completely outside the known trigger patterns, the allocator quietly proceeds without enforcing that term. In production, adding an upstream structured-output clause detector that flags any unrecognized numeric or limit statement for explicit hold would close this gap.
+2. **Isolating untrusted directive text from financial constraints (`code/evidence.py` to `code/bookings.py`):** Keeping `Qwen3-4B` strictly post-booking prevents untrusted campaign brief prose from influencing allocations through language-model prompt injection. However, free-text request instructions still feed directly into booking constraints before optimization. Enforcing strict schema separation between signed structured terms and untrusted descriptive text would harden the financial boundary further.
+3. **Held-out calibration of the SigLIP scene-clearance threshold (`code/placement.py`, `_scene_frame()`):** The primary learned-model threshold gating media spend is the `SigLIP` scene-clearance margin (`score - neutral >= 4`), which governs restricted visual placements. As noted in [ADR 0002](docs/adr/0002-creative.md), this cutoff was calibrated against the working dataset and synthetic counterfactuals rather than an independent held-out set. Validating precision and recall across unseen campaign creatives would establish generalizable operating thresholds.
+4. **Borderline-miss observability in client-facing CSV output (`output.csv` vs. `scored_traces.jsonl`):** When every served frame falls below the `SigLIP` margin of `4`, `_scene_frame()` returns `None` and the placement fails closed (either redirecting budget to another compliant placement or holding funds unallocated). Because `output.csv` records only status and reason prose with zero logit scores or margin values, a human reviewer cannot distinguish a clear visual miss from a borderline near-miss without inspecting `scored_traces.jsonl`. Surfacing structured margin metadata and a borderline review flag would make audits immediately actionable.
+5. **Correlated perception assumptions between planner and evaluator (`code/evaluation/clearance.py`, `verify_clearance()`):** Although `verify_clearance()` independently rebuilds clearance decisions from recorded frame observations and catches tampered eligibility flags, it shares the underlying Apple Vision and `SigLIP` perception stack and screening heuristics with `code/placement.py`. If the perception layer itself misreads a frame or both layers share a heuristic blind spot, the auditor agrees with the planner. Pairing the evaluator with an independent secondary vision check on high-stakes holds and expanding blind manual sampling would reduce correlated errors.
 
 ## Reproduce the CSV
 
