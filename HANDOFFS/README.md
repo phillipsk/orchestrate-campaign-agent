@@ -12,6 +12,7 @@ The first four reviewers examined the same private baseline, `ae331b2`. Their fi
 | 04 | [Replay and actual tool use](04-replay-and-tools.md) | [Trace order, missing rows, evidence and model contribution](results/04-replay-and-tools.md). The audit had blind spots on altered copies. |
 | 05 | [Synthesize](05-synthesis.md) | [Decision memo](results/05-synthesis.md). Keep the allocation model and resolve demonstrated failures. |
 | 06 | [Correct and verify](06-correction-and-freeze.md) | [Implementation and freeze record](results/06-correction-and-freeze.md). Includes the blind check of model review, follow-up controls, verification and rollback. |
+| 07 | [Dec 13 Cross-Agent Audits](dec13-cross-agent-audit/README.md) | Three isolated clean-room reviews ([Analysis 1](dec13-cross-agent-audit/ANALYSIS_1_INDEPENDENT_AUDIT.md), [Analysis 2](dec13-cross-agent-audit/ANALYSIS_2_INDEPENDENT_AUDIT.md), [Analysis 3](dec13-cross-agent-audit/ANALYSIS_3_INDEPENDENT_AUDIT.md)) + [Final Synthesis](dec13-cross-agent-audit/FINAL_SYNTHESIS.md), driving the verified [December 13 pass](results/dec13-candidate.md) (`80/80` tests, `9,001/9,001` mutations). |
 
 ## Earlier evidence
 
