@@ -86,16 +86,45 @@ def translation(rows, design=""):
     return None
 
 
-def describe_changes(rows, design):
+def assigned_translation(rows, records):
+    """Bind each arm's language declaration to the caption actually delivered."""
+    declarations = set()
+    captions = {}
+    for row, record in zip(rows, records):
+        description = record["changed_element"]
+        directions = re.findall(r"\bad copy language from (\w+) to (\w+)\b", description, re.I)
+        if not directions:
+            continue
+        opening = re.search(r'caption opens with [“"]([^”"]+)[”"]', description, re.I)
+        quote = opening[1].removesuffix("…") if opening else ""
+        copy = row["ad_copy"] or ""
+        if not quote or not copy.startswith(quote):
+            return None
+        declarations.update((a.title(), b.title()) for a, b in directions)
+        captions.setdefault(record["arm_id"], set()).add(copy)
+    if not declarations:
+        return translation(rows)
+    if len(declarations) != 1 or len(captions) != 2 or any(len(c) != 1 for c in captions.values()):
+        return None
+    if len({r["ad_copy"] for r in rows}) != 2:
+        return None
+    original, translated = declarations.pop()
+    if original == translated:
+        return None
+    return f"{original} to {translated}"
+
+
+def describe_changes(rows, design, records=()):
     """Detect bundle changes the recorded experiment title can obscure."""
     varied, fixed = [], []
+    language = assigned_translation(rows, records) if records else translation(rows, design)
     for key, label in [("ad_copy", "copy"), ("cta", "CTA"), ("media_path", "creative asset"),
                        ("language", "audience language"), ("audience", "audience"),
                        ("region", "market"), ("platform", "platform"), ("channel", "placement")]:
         values = list(dict.fromkeys(row[key] or "none" for row in rows))
         if len(values) > 1:
-            if key == "ad_copy" and translation(rows, design):
-                label = f"caption language ({translation(rows, design)})"
+            if key == "ad_copy" and language:
+                label = f"caption language ({language})"
             elif key == "ad_copy":
                 openings = [re.split(r"(?<=[.!?])\s+|\n", item.strip(), maxsplit=1)[0] for item in values]
                 if len(set(openings)) == len(values):
@@ -161,23 +190,29 @@ def render_finding(request, records, deliveries, varied, stats):
         if not randomized:
             notes.append("The records do not establish random assignment. Treat this comparison as descriptive.")
         support = "whole ad" if len(varied) > 1 else "single change"
+        language = assigned_translation(deliveries, records)
         if len(varied) > 1:
             notes.append("Compare the complete variants. Several attributes moved together, so individual effects remain unknown.")
-        else:
+        elif not language:
             notes.append(f"The observed difference concerns {varied[0]} within this audience.")
-        language = translation(deliveries, " ".join(r["changed_element"] for r in records))
         if language:
-            settings = ", ".join(dict.fromkeys(d["language"] for d in deliveries))
+            settings = ", ".join(dict.fromkeys(d["language"] or "unreported" for d in deliveries))
             notes.append(f"The caption changed from {language} with audience setting {settings}.")
+            if not translation(deliveries):
+                # A shared writing system cannot show the difference by itself.
+                openings = [re.split(r"(?<=[.!?])\s+|\n", copy.strip(), maxsplit=1)[0]
+                            for copy in dict.fromkeys(d["ad_copy"] for d in deliveries)]
+                notes.append(f"The two openings were “{openings[0]}” and “{openings[1]}”.")
             if len(varied) == 1 and randomized:
                 notes.append(f"The comparison isolates this translation with the same "
                              f"“{deliveries[0]['cta']}” button and original artwork in the tested cohort.")
                 if "store address" in request["question"].lower():
                     notes.append("The historical test measured the full storefront image. A crop remains untested.")
             elif len(varied) > 1:
-                buttons = " to ".join(dict.fromkeys(d["cta"] for d in deliveries))
-                notes.append(f"The combined result includes the button change from {buttons}. "
-                             "Translation alone cannot be credited for that difference.")
+                buttons = list(dict.fromkeys(d["cta"] or "no button" for d in deliveries))
+                if len(buttons) > 1:
+                    notes.append(f"The combined result includes the button change from {' to '.join(buttons)}.")
+                notes.append("Translation alone cannot be credited for that difference.")
         qualified = [s for s in stats if s["secondary"]["meets_limit"]]
         if qualified:
             choose = min if request["objective"] == "cost_per_outcome" else max
@@ -206,7 +241,7 @@ def analyze_comparisons(request, evidence, measure):
         if len(arms) < 2 or any(r["delivery_id"] not in lookup for r in records):
             continue
         deliveries = [lookup[r["delivery_id"]] for r in records]
-        varied, fixed = describe_changes(deliveries, " ".join(r["changed_element"].lower() for r in records))
+        varied, fixed = describe_changes(deliveries, " ".join(r["changed_element"].lower() for r in records), records)
         fixed.extend(dict.fromkeys(short(r["held_fixed"].split(". ")[0], 200) for r in records))
         stats = []
         for arm, assigned in arms.items():

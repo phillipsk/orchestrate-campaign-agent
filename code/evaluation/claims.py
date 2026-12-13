@@ -145,6 +145,13 @@ def support_level(records, deliveries, results, changes):
 def attribution_matches(source, plan):
     records = grouped(source["comparisons"], "comparison_id")
     deliveries = {d["delivery_id"]: d for d in source["deliveries"]}
+    assigned_ids = {r["delivery_id"] for r in source["comparisons"]}
+    excluded = {(d["ad_id"], key) for key, d in deliveries.items()
+                if key in assigned_ids and not d["eligible"]}
+    reported_exclusions = set(re.findall(
+        r"For (\w+), (\w+) falls outside the eligible rollout scope\.", plan["rationale"]))
+    if reported_exclusions != excluded:
+        return False
     funded = {metric_key(x) for x in plan["allocations_json"]}
     for test in plan["comparisons_json"]:
         if test["status"] != "analyzed":

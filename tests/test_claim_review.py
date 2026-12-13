@@ -100,6 +100,19 @@ class ClaimReview(unittest.TestCase):
                 self.rewrite(p, lambda text: text.replace(old, new))
                 self.assertFalse(completed_tests(req, source, p["comparisons_json"]))
 
+    def test_rationale_identifies_out_of_scope_comparison_batches(self):
+        for case, ad, delivery in ((52, "ad_167", "delivery_623"), (219, "ad_146", "delivery_541"),
+                                   (541, "ad_187", "delivery_713"), (596, "ad_156", "delivery_579")):
+            with self.subTest(case=case):
+                req, _, plan = deepcopy(self.records[case])
+                self.assertIn(f"For {ad}, {delivery} falls outside", plan["rationale"])
+                source = self.audit.case(req)
+                self.assertTrue(attribution_matches(source, plan))
+                plan["rationale"] = plan["rationale"].replace(delivery, "unknown")
+                self.assertFalse(attribution_matches(source, plan))
+        # The other Nashik pilot used a deduplicated roster.
+        self.assertNotIn("falls outside", self.records[457][2]["rationale"])
+
     def test_every_signed_restriction_and_unfunded_trial(self):
         terms = trials = 0
         for req, ev, p in self.records.values():

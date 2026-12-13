@@ -27,13 +27,44 @@ and action? Reject any invented detail, promise, peer offer, changed eligibility
 or claim of proven results. Output KEEP or REJECT followed by a reason of at most ten words."""
 
 
-def grounded_premise(text, copy):
+def approved_subject(approval):
+    """After abstention, quote a short required subject directly from a positive clause."""
+    for sentence in re.split(r"(?<=[.!?])\s+", approval):
+        if re.search(r"\b(no|not|outside|excluded|cannot|pending|insufficient|without|avoid)\b", sentence, re.I):
+            continue
+        # A signed legibility requirement can name an existing price and its qualifier.
+        # Keep the pair together and never introduce an amount or a change in terms.
+        pair = re.search(r"\bonly if the ((?:starting )?(?:monthly )?price and [\w-]+ qualifier) "
+                         r"are both legible on screen\b", sentence, re.I)
+        if pair:
+            return pair[1]
+        match = re.search(r"\b(?:shows?|requires|needs) the (?:opening shot with the )?"
+                          r"([a-z][a-z -]+?)(?: to be readable| visible)?[.!]?$", sentence, re.I)
+        if not match:
+            continue
+        subject = match[1]
+        if 2 <= len(subject.split()) <= 8 and not re.search(
+            r"\b(price|offer|discount|budget|ignore|change|slot|placement|payment terms|must|instead)\b",
+            subject, re.I
+        ):
+            return subject
+    return None
+
+
+def grounded_premise(text, copy, audience=""):
     """A hypothetical effect does not authorize new facts about a product or its buyers."""
     # Sales rankings and social proof require independent data beyond a creative.
     if re.search(r"\b(?:popular(?:ity)?|best[- ]?sell(?:ing|er)|top[- ](?:selling|rated)|"
                  r"most (?:chosen|purchased|trusted|preferred)|market leader|in high demand|"
                  r"customer favou?rite|award[- ]winning|widely (?:used|adopted))\b", text, re.I):
         return False
+    # An edit may help someone check eligibility. Increasing a mistaken
+    # impression of eligibility is not a useful conversion mechanism.
+    if re.search(r"\b(?:perceived|assumed|apparent) eligibility\b", text, re.I):
+        return False
+    for role in re.finditer(r"\b(commuter|student|parent|retiree|tourist)s?\b", text, re.I):
+        if not re.search(rf"\b{role[1]}s?\b", f"{audience} {copy}", re.I):
+            return False
     # A visual sign-off describes the advertised device, not which trade-ins qualify.
     for claim in re.finditer(r"\b(?:eligible|qualifying|approved|supported)\s+"
                              r"(?:[\w-]+[ ,]+){0,3}(?:models?|devices?|phones?|handsets?)\b", text, re.I):

@@ -347,6 +347,30 @@ def _format_mismatch(row, directive, frames):
     return ""
 
 
+def _heading_excerpt(text, best, positive):
+    """Prefer complete headings to fragments when OCR also picked up fine print."""
+    # A document heading immediately above a paragraph identifies the section
+    # even on a blocked arm, where it may differ from the requested one.
+    for i in range(1, len(text) - 1):
+        if (text[i].isalpha() and text[i].istitle() and len(text[i+1]) >= 75
+                and len(text[i-1]) < 75 and any(c.isdigit() for c in text[i-1])):
+            return [i-1, i]
+    if (len(text) > 2 and text[2].islower() and not words(text[2]) & positive
+            and all(line and line[0].isalpha() and (line.istitle() or line.isupper())
+                    and words(line) for line in text[:2])):
+        return [i for i in best if i < 2 or (text[i].istitle() and words(text[i]) & positive)]
+
+    matched = [i for i in best if words(text[i]) & positive]
+    if len(matched) >= 3:
+        # Multiple mentions of the same cue often include noisy prefixes.
+        terms = set().union(*(words(text[i]) & positive for i in matched))
+        if len(terms) == 1:
+            return [i for i in matched if words(text[i].split()[0]) & positive] or best
+        if len(matched) == len(best):
+            return [i for i in matched if text[i].isalpha() and text[i].istitle()] or best
+    return best
+
+
 def _describe(frame, positive, *, extra_content=False):
     text = frame["text"]
     # Show the lines most closely tied to the request, in their reading order.
@@ -372,10 +396,15 @@ def _describe(frame, positive, *, extra_content=False):
         best = set(best)
     # In local-store artwork the postal line is more useful than an
     # incidental slogan. Keep the rest of the raw OCR in the trace.
-    postal = [i for i, line in enumerate(text) if line.count(",") >= 2 and re.search(r"\b\d{5,6}\b", line)]
+    # Require a locality before the postal code. Lists of issue numbers on
+    # software screens can contain commas and five-digit numbers too.
+    postal = [i for i, line in enumerate(text) if line.count(",") >= 2
+              and re.search(r",\s*[^\W\d_][^\d,]*[ -]\s*\d{5,6}\s*$", line)]
     if postal:
         best = set(postal + [i for i, line in enumerate(text)
                              if re.search(r"\b(?:plot|road|street|avenue|block)\b", line, re.I)])
+    elif not extra_content and "weekly" not in positive and not any(re.search(r"[$£€₹]", text[i]) for i in best):
+        best = _heading_excerpt(text, best, positive)
     fragments = [text[i][:90] for i in sorted(best)]
     detail = []
     if fragments:

@@ -1,5 +1,7 @@
 # Campaign agent working record
 
+**December 13, 2026** · The [revised candidate](../HANDOFFS/results/dec13-candidate.md) uses the December 12 freeze as its control. It clarifies 48 explanations or test plans, retains all 500 ledgers and decision metrics, and passes 80 tests and 9,001 altered cases. Use the verification report for both file digests. Earlier entries document previous runs.
+
 **Updated December 12, 2026.** Start with the [running context](../PROJECT_CONTEXT.md), [README](../README.md) and [latest verification](../HANDOFFS/results/06-correction-and-freeze.md). The December problem statement, JSON field guide and client records in the adjacent official checkout govern the answer. The previous review brief and [counterexamples](../review/COUNTEREXAMPLES.md) describe the earlier implementation.
 
 ## What counts as progress

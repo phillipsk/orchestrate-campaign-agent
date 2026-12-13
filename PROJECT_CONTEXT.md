@@ -1,5 +1,7 @@
 # Are the campaigns working? · Project context
 
+**December 13, 2026** · The final December 13 release (built from `1ab7eff` and promoted to `main`) is documented in the [December 13 review](HANDOFFS/results/dec13-candidate.md) with its release digests, cost, and regression results (80/80 tests, 9,001/9,001 rejected mutations, CSV SHA-256 `d244a2a9078b34e153c0a72dd1e2c57ad89674d8ffebd6b781260aa60c867141`). The following record describes the December 12 control.
+
 **December 12, 2026 ET · Engineering candidate frozen.** The working source is [phillipsk/orchestrate-campaign-agent](https://github.com/phillipsk/orchestrate-campaign-agent) on `main`. The implementation checkpoint is `cffa79f`. Viewer checkpoint `480b603` adds a portable dashboard and revises the README. The campaign engine and results are unchanged. [Stage 06](HANDOFFS/results/06-correction-and-freeze.md) gives the exact corrections, verification, limitations and rollback.
 
 ## Resume in a new session

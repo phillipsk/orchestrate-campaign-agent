@@ -28,19 +28,30 @@ def completed_tests(request, source, comparisons):
             return False
         records = [r for arm in observed for r in arms[arm]]
         delivered = [deliveries[d["delivery_id"]] for d in records]
-        varied, fixed = describe_changes(delivered, " ".join(r["changed_element"].lower() for r in records))
+        design = " ".join(r["changed_element"].lower() for r in records)
+        varied, fixed = describe_changes(delivered, design, records)
         fixed.extend(dict.fromkeys(short(r["held_fixed"].split(". ")[0], 200) for r in records))
         if varied != test["varied"] or fixed != test["held_fixed"]:
             return False
-        if len({d["cta"] for d in delivered}) > 1 and "CTA" in test["held_fixed"]:
+        button_changed = len({d["cta"] for d in delivered}) > 1
+        if button_changed and "CTA" in test["held_fixed"]:
             return False
-        # Independently test script switches and the audience setting against the served catalog.
+        # A documented translation can use a single script. Check the declared
+        # direction and served locale independently of the planner's label.
+        directions = {s.title().replace(" To ", " to ") for s in
+                      re.findall(r"\bad copy language from (\w+ to \w+)\b", design)}
         scripts = {bool(re.search(r"[\u0900-\u097f\u0c00-\u0c7f]", d["ad_copy"] or "")) for d in delivered}
-        if len(scripts) == 2:
-            if any(d["language"] not in test["finding"] for d in delivered):
+        if directions or len(scripts) == 2:
+            if directions and (len(directions) != 1 or
+                               f"caption language ({next(iter(directions))})" not in test["varied"]):
                 return False
-            if len({d["cta"] for d in delivered}) > 1:
-                if test.get("support") != "whole ad" or "button change" not in test["finding"]:
+            settings = ", ".join(dict.fromkeys(d["language"] or "unreported" for d in delivered))
+            if f"with audience setting {settings}." not in test["finding"]:
+                return False
+            if button_changed != ("button change" in test["finding"]):
+                return False
+            if button_changed:
+                if test.get("support") != "whole ad":
                     return False
             elif test.get("support") == "single change" and "translation" not in test["finding"]:
                 return False

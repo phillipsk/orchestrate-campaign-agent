@@ -8,6 +8,21 @@ from placement import _observe, requirements, served_frames, timestamp
 from scenes import NEUTRAL, actor_query, scene_query, scene_score
 
 
+def _ocr_supported(directive, item):
+    """Check citation meaning separately from the planner's OCR line ranking."""
+    reference = item["reference"]
+    if "Address from OCR" in reference:
+        address = re.search(r"Address from OCR “([^”]+)”", reference)
+        if not address or not re.search(r"[^\W\d_][ -]+\d{5,6}\s*(?:/|$)", address[1]):
+            return False
+    section = re.search(r"\b([\w-]+) section visible\b", directive, re.I)
+    if item["allowed"] and section:
+        screen = re.search(r"On-screen text “([^”]+)”", reference)
+        if not screen or section[1].casefold() not in screen[1].casefold():
+            return False
+    return True
+
+
 def _scene_supported(row, directive, item, media):
     """Audit the cited moment itself, independently of planner frame selection."""
     query = scene_query(directive, row["brand"])
@@ -77,6 +92,8 @@ def verify_clearance(request, source, evidence, plan):
         delivery = row["delivery_id"]
         item = _observe(row, directive, request["question"], media, bool(common))
         expected[delivery] = item
+        if not _ocr_supported(directive, item):
+            return False
         if item["allowed"]:
             if not _scene_supported(row, directive, item, media):
                 return False

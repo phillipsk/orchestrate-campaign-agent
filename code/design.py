@@ -3,6 +3,7 @@
 import re
 
 from comparisons import cite, short
+from specialists import approved_subject, grounded_premise
 from trials import assess_trial, trial_conclusion
 
 
@@ -131,17 +132,40 @@ def targeted_change(request, row, recommendation, cue=None):
                     "Darken only the background behind the pickup-time selector by one exposure step. "
                     "Preserve the selector pixels, choices, animation, timing and audio.")
         subject = f"the approved detail “{cue}”" if cue else "the required subject in the cited creative"
-        return "cue prominence", (f"Increase background contrast around {subject}. "
-                                  "Preserve its wording, color, position and duration.")
+        if row["media_path"].lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            if re.search(r"\bheadline\b", cue or "", re.I):
+                return "cue prominence", ("Darken only the background behind the existing headline by one stop. "
+                                          f"Preserve {subject}, its position, type and wording.")
+            if re.search(r"\bdemonstration\b", recommendation["proposed_change"], re.I):
+                return "cue prominence", (f"Darken the background behind {subject} by half a stop. "
+                                          "Preserve the people, objects, framing and text.")
+            return "cue prominence", ("Add a thin neutral gray border inside the empty outer margin of the still. "
+                                      f"Preserve {subject}, the full composition, colors and copy.")
+        if re.search(r"\b(dialog|schedule|labeled|checkout|draft|chat)\b", cue or "", re.I):
+            return "cue prominence", (f"Dim the surrounding interface by one stop while showing {subject}. "
+                                      "Preserve the focus area, labels, controls, audio and duration.")
+        quoted_label = cue and f"“{cue}”" in recommendation["proposed_change"]
+        if quoted_label or re.search(r"\b(price|message|title|caption)\b", cue or "", re.I):
+            return "cue prominence", (f"Add a subtle shadow to the lettering of {subject}. "
+                                      "Preserve every word, line break, color, position and duration.")
+        return "cue prominence", (f"Apply a light background blur around {subject}. "
+                                  "Keep the subject and all text sharp. Preserve framing, audio and duration.")
     if recommendation:
         return recommendation["element"], recommendation["proposed_change"]
     return "opening copy", f"Lead with the qualifying action for {row['brand']} in the first sentence."
 
 
 def assignment(evidence):
-    brief = evidence["brief"]["text"].partition("**Qualifying outcome**")[2].splitlines()[0]
-    unit = re.search(r"\b(?:household|company|business|developer|organization|builder|workspace)\b", brief, re.I)
+    overview, _, outcome = evidence["brief"]["text"].partition("**Qualifying outcome**")
+    unit = re.search(r"\b(?:household|company|business|developer|organization|builder|workspace|merchant)\b",
+                     outcome.partition("\n")[0], re.I)
     entity = unit[0].lower() if unit else "person"
+    if not unit:
+        individual = re.search(r"\beach (merchant|developer|builder|household|business)\b", overview, re.I)
+        if individual:
+            entity = individual[1].lower()
+        elif re.search(r"\bget developers and maintainers\b", overview, re.I):
+            entity = "developer or maintainer"
     return (f"Randomize each eligible {entity} once, equally across disjoint arms. Deduplicate outcomes "
             "using the brief. Check power for the smallest useful effect before launch.")
 
@@ -189,6 +213,8 @@ def commission(request, evidence, plan, peer, studio, calls):
             and "selector" not in base["proposed_change"].casefold()
             and not re.search(r"suggest one wording|audience.message test|approved language", request["question"], re.I)):
         cue = studio.visible_cue(observation["reason"], calls)
+        if not cue:
+            cue = approved_subject(observation["reason"])
     element, suggestion = targeted_change(request, row, base if base and "element" in base else None, cue)
     control = f"Current {ad}"
     if "location errors" in request["question"].lower():
@@ -224,6 +250,8 @@ def commission(request, evidence, plan, peer, studio, calls):
         context["suggestion"] = "Write for the audience in this brief. " + short(request["question"], 170)
         context["audience"] = row["audience"]
     hypothesis = studio.draft(context, calls, new_brief) if studio else None
+    if hypothesis and not grounded_premise(hypothesis, row["ad_copy"], row["audience"]):
+        hypothesis = None
     if calls:
         calls[-1]["accepted"] = bool(hypothesis)
     if new_brief:
@@ -304,6 +332,13 @@ def commission(request, evidence, plan, peer, studio, calls):
     if element == "cue prominence" and "selector" in change:
         test["preflight"] = ("Preview the served window in both arms. Confirm the selector, options and timing "
                              "are identical and only the background behind it differs.")
+    elif element == "cue prominence":
+        if row["media_path"].lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+            test["preflight"] = ("Preview both stills at placement size. Defer if the edit is invisible, would "
+                                 "cover content, require cropping or resizing, or lacks creative approval.")
+        else:
+            test["preflight"] = ("Preview the served cut at delivery size. Keep the signed cue legible for "
+                                 "the same interval in both arms. Defer if the edit obscures a detail or lacks approval.")
     if "estimated_cost_usd" not in feasibility:
         test["funding_status"] = "Future proposal. Obtain a quote and approval before committing funds."
     if element == "size guidance wording" and all(

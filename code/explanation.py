@@ -380,6 +380,12 @@ def rationale(request, evidence, placements, remaining, decision):
     if remaining:
         lines.append(balance_reason(rules, funded, remaining))
 
+    assigned = {record["delivery_id"] for record in evidence["comparisons"]}
+    for row in evidence["deliveries"]:
+        if row["delivery_id"] in assigned and not row["eligible"]:
+            lines.append(f"For {row['ad_id']}, {row['delivery_id']} falls outside the eligible rollout scope. "
+                         "Keep its results separate when judging the change.")
+
     for item in funded:
         clearance = evidence.get("creative_eligibility", {}).get(item.rows[0]["delivery_id"])
         if not clearance:

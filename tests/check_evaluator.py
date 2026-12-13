@@ -34,6 +34,9 @@ def mutations(record):
     yield "future source date", evidence["deliveries"][0], {"delivery_date": "9999-12-31"}
     if "delivery_" in question:
         yield "missing benchmark", plan, {"rationale": "Approve the selected placements."}
+    if "falls outside the eligible rollout scope" in plan["rationale"]:
+        yield "wrong excluded cohort", plan, {
+            "rationale": re.sub(r"delivery_\d+ falls outside", "unknown falls outside", plan["rationale"])}
     if not media_coverage(record["request"], {**evidence, "media": {}}, plan):
         yield "missing required artwork", evidence, {"media": {}}
     if evidence["creative_eligibility"]:
@@ -88,6 +91,18 @@ def mutations(record):
                         for t in plan["comparisons_json"]],
                     "evidence_refs_json": [
                         dict(r, detail=reverse_counts(r["detail"])) if r["source_id"] == item["comparison_id"] else r
+                        for r in plan["evidence_refs_json"]],
+                }
+            if "with audience setting" in item["finding"]:
+                def wrong_locale(text):
+                    return re.sub(r"with audience setting [^.]+", "with audience setting unknown", text)
+
+                yield "coordinated audience locale swap", plan, {
+                    "comparisons_json": [
+                        dict(t, finding=wrong_locale(t["finding"])) if t is item else t
+                        for t in plan["comparisons_json"]],
+                    "evidence_refs_json": [
+                        dict(r, detail=wrong_locale(r["detail"])) if r["source_id"] == item["comparison_id"] else r
                         for r in plan["evidence_refs_json"]],
                 }
             if "button change" in item["finding"] and "Translation" in item["finding"]:
@@ -201,7 +216,7 @@ def main():
                 "wrong qualifying count", "missing active limits", "coordinated arm count swap",
                 "reversed primary objective", "identical treatment", "unsupported product fact",
                 "missing product split", "missing preview", "invented quote", "invented deadline",
-                "omitted setup fee"}
+                "omitted setup fee", "wrong excluded cohort", "coordinated audience locale swap"}
     print(f"{sum(tested.values()) - sum(accepted.values())}/{sum(tested.values())} rejected "
           f"across {len(tested)} categories on {len(records)} valid controls")
     if required - tested.keys():

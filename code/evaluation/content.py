@@ -115,6 +115,13 @@ def contrast_supported(request, row, test, edits, approval):
         if reverse not in content(reason) or "existing execution as the control" in reason.casefold():
             return False
     preview = test.get("preflight", "").casefold()
+    if variable == "cue prominence" and row["media_path"].lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+        border = "border" in b and "margin" in b
+        backdrop = "background" in b and "darken" in b
+        if ("duration" in b or not (border or backdrop) or "preserve" not in b
+                or "preview" not in preview or "defer" not in preview
+                or re.search(r"\b(crop|resize|recolor|cover|obscure)\b", b)):
+            return False
     if variable == "line break":
         if ("break" not in b or "preview" not in preview or "complete offer" not in preview
                 or "defer" not in preview or "?" not in (row["ad_copy"] or "")):
@@ -123,6 +130,9 @@ def contrast_supported(request, row, test, edits, approval):
         if ("selector" not in b or "background" not in b or "preserve" not in b
                 or re.search(r"\b(?:omit|hide|remove|obscure|replace)\b", b)
                 or "selector" not in preview or "preview" not in preview):
+            return False
+    elif variable == "cue prominence" and row["media_path"].lower().endswith(".mp4"):
+        if "duration" not in b or not all(term in preview for term in ("preview", "same interval", "defer")):
             return False
     # Check that a more specific customer question is measurable even if the
     # campaign's qualifying outcome credits an entire range of products.
@@ -178,7 +188,8 @@ def creative_terms(request, evidence, plan):
         if "copy" in fixed and re.search(rf"\b{EDIT} (?:the )?(?:headline|copy|caption)\b", treatment, re.I):
             return False
         if "hypothesis" in test and (not draft_supported(test["hypothesis"], candidates[0], evidence)
-                                     or not grounded_premise(test["hypothesis"], candidates[0]["ad_copy"] or "")):
+                                     or not grounded_premise(test["hypothesis"], candidates[0]["ad_copy"] or "",
+                                                             candidates[0]["audience"])):
             return False
         if not draft_supported(treatment, candidates[0], evidence):
             return False
