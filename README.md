@@ -1,8 +1,29 @@
-# HackerRank Orchestrate December 2026: Are the Campaigns Working?
+<div align="center">
+  <a href="https://www.hackerrank.com/hackerrank-orchestrate-december26">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hackerrank-logo-light.svg">
+      <img alt="HackerRank" src="docs/assets/hackerrank-logo-dark.svg" height="28">
+    </picture>
+  </a>
 
-[![HackerRank Orchestrate 2026: Top 15% Globally](https://img.shields.io/badge/HackerRank_Orchestrate_2026-Top_15%25_Globally-2ea44f)](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil)
-[![Percentile: 85th](https://img.shields.io/badge/Percentile-85th-blueviolet)](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+  <h1>HackerRank Orchestrate December 2026: Are the Campaigns Working?</h1>
+
+  <p>
+    <a href="https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil"><img alt="HackerRank Orchestrate 2026: Top 15% Globally" src="https://img.shields.io/badge/HackerRank_Orchestrate_2026-Top_15%25_Globally-2ea44f?style=for-the-badge"></a>
+    <a href="https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil"><img alt="Percentile: 85th" src="https://img.shields.io/badge/Percentile-85th-blueviolet?style=for-the-badge"></a>
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge"></a>
+  </p>
+
+  <p>
+    <a href="https://www.hackerrank.com/hackerrank-orchestrate-december26">Competition Website</a> ·
+    <a href="https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil">Official Leaderboard</a> ·
+    <a href="https://www.hackerrank.com/profile/phillipskevin386">HackerRank Profile</a>
+  </p>
+
+  <p>
+    <img alt="Neuro-Symbolic Campaign Decision Pipeline" src="docs/assets/pipeline-banner.svg" width="100%">
+  </p>
+</div>
 
 **Where should the next dollar go?** An autonomous marketing campaign allocation agent and evaluation harness built for the [HackerRank Orchestrate December 2026](https://www.hackerrank.com/hackerrank-orchestrate-december26) AI engineering hackathon, achieving **Top 15% Globally (85th Percentile)** standing ([official leaderboard](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working/leaderboard?name=phil), [HackerRank profile](https://www.hackerrank.com/profile/phillipskevin386); preliminary standing subject to final leaderboard verification on December 15, 2026).
 
@@ -10,7 +31,31 @@ The system reads each client brief, queries dated performance records across eig
 
 The verified run covers **500 decisions across 30 clients**. It books the full budget in **351** cases, holds part in **145**, and holds all of it in **4**. Each request has its own cutoff, objective, protected metric, and balance. Requests can describe alternative choices about the same inventory, so the counts describe independent decisions and the budgets reconcile per request.
 
-[See the Starbucks decision](#one-decision-in-30-seconds) · [Technical competencies](#technical-competencies) · [Check the results](#what-the-latest-run-did) · [Retrospective and improvements](#architecture-retrospective-and-areas-for-improvement) · [Replay the CSV](#reproduce-the-csv) · [Open the dashboard](#explore-the-dashboard) · [See inference costs](#inference-cost)
+[Interactive dashboard](#interactive-campaign-dashboard) · [See the Starbucks decision](#one-decision-in-30-seconds) · [Technical competencies](#technical-competencies) · [Competition highlights](#competition-highlights) · [Retrospective and improvements](#architecture-retrospective-and-areas-for-improvement) · [Replay the CSV](#reproduce-the-csv) · [See inference costs](#inference-cost)
+
+## Interactive campaign dashboard
+
+The repository includes a zero-dependency local web dashboard (`dashboard/server.py`) that inspects all 500 scored decisions, budget breakdowns, creative clearances, causal comparisons, model calls, and independent verification checks directly from archived JSONL traces.
+
+<p align="center">
+  <img alt="Interactive Campaign Decisions Dashboard Walkthrough" src="docs/assets/dashboard-walkthrough.gif" width="100%">
+</p>
+
+<details>
+<summary>Inspect high-resolution dashboard captures (Overview, Starbucks Case 442, Stripe Case 642)</summary>
+
+<br>
+
+| Portfolio Overview (`500` Decisions, `351 / 145 / 4` Split) | Starbucks `case_442` (Market Limit Holds `$20`) |
+| :---: | :---: |
+| <img alt="Campaign Decisions Dashboard Overview" src="docs/assets/dashboard-overview.png" width="100%"> | <img alt="Starbucks Case 442 Allocation Decision" src="docs/assets/dashboard-case-442.png" width="100%"> |
+
+<p align="center">
+  <strong>Stripe <code>case_642</code> (English-to-Spanish Translation Audit and <code>es-US</code> Audience Setting)</strong><br>
+  <img alt="Stripe Case 642 Experiments View" src="docs/assets/dashboard-case-642.png" width="88%">
+</p>
+
+</details>
 
 ## Technical competencies
 
@@ -125,6 +170,15 @@ Replay checks that the original data and recorded observations reproduce the sam
 | Metered inference charges | $0 | $0 |
 
 The updated run used 590 additional text tokens (1.5%) across the same 500 requests. Of 121 proposed tests, 74 drafts reached model review including reuse and 67 retained a hypothesis. The run reused 57 language responses and recorded 38,149 input and 2,908 output tokens, including SigLIP text queries. Vision made 951 requests across 317 inputs and exposes no token count. Metered charges averaged $0 per request. Hardware, electricity and development conversations are outside that total.
+
+## Competition highlights
+
+Participation included the global live community QnA stage on Discord and the mandatory 30-minute technical AI architecture interview reviewing edge cases, failure boundaries, and verification design directly from the submitted repository.
+
+| Live HackerRank AI Technical Interview | HackerRank Orchestrate Community QnA Stage |
+| :---: | :---: |
+| <img alt="HackerRank Orchestrate AI Technical Interview" src="docs/assets/ai-interview.png" width="100%"> | <img alt="HackerRank Orchestrate Live Discord QnA Stage" src="docs/assets/discord-qna-stage.png" width="100%"> |
+| *Defending free-text cap parsing boundaries, learned-model thresholds, and verification guarantees during the live HackerRank AI interview.* | *Live HackerRank Orchestrate community QnA stage during the December 2026 hackathon.* |
 
 ## Architecture retrospective and areas for improvement
 
